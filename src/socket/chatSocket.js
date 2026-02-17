@@ -103,22 +103,26 @@ export const initializeSocketIO = (httpServer) => {
   });
 
   io.on('connection', async (socket) => {
-    console.log(`User connected: ${socket.userId}`);
+    console.log(`\n🔌 Socket connected - Socket ID: ${socket.id}, User ID: ${socket.userId}`);
 
     // Add socket to a per-user room so we can notify users globally about new messages
     try {
       let actualUserId = socket.userId;
+      let userType = 'User';
       
       // Check if this is a doctor account - if so, use Doctor._id instead of User account id
       const doctor = await Doctor.findOne({ userId: socket.userId });
       if (doctor) {
         actualUserId = doctor._id.toString();
-        console.log(`  👨‍⚕️ Doctor detected. Using Doctor._id for room: ${actualUserId}`);
+        userType = 'Doctor';
+        console.log(`  👨‍⚕️ Doctor account detected. Doctor._id: ${actualUserId}, User.id: ${socket.userId}`);
         socket.doctorId = doctor._id;
+      } else {
+        console.log(`  👤 Regular user account. User._id: ${actualUserId}`);
       }
       
       socket.join(`user:${actualUserId}`);
-      console.log(`Socket ${socket.id} joined personal room: user:${actualUserId}`);
+      console.log(`  ✅ Socket ${socket.id} joined personal room: user:${actualUserId} (${userType})\n`);
     } catch (err) {
       console.warn('Failed to join user room for socket:', err);
     }
@@ -807,6 +811,114 @@ export const initializeSocketIO = (httpServer) => {
       } catch (error) {
         console.error('Error ending call:', error);
         socket.emit('call:error', { message: 'Failed to end call' });
+      }
+    });
+
+    /**
+     * Twilio Video Call: Start video call
+     */
+    socket.on('video:call-user', async ({ roomName, callerId, receiverId, callerName }) => {
+      try {
+        console.log(`\n📹 ====== VIDEO CALL INITIATED ======`);
+        console.log(`📹 Caller: ${callerName} (ID: ${callerId})`);
+        console.log(`📹 Receiver User ID: ${receiverId}`);
+        console.log(`📹 Room: ${roomName}`);
+        console.log(`📹 Looking for sockets in room: user:${receiverId}`);
+        
+        // Debug: Check if receiver is connected
+        const socketsInRoom = await io.in(`user:${receiverId}`).fetchSockets();
+        console.log(`📹 Found ${socketsInRoom.length} socket(s) in room user:${receiverId}`);
+        
+        if (socketsInRoom.length > 0) {
+          socketsInRoom.forEach((s, idx) => {
+            console.log(`📹   Socket ${idx + 1}: ID=${s.id}, UserID=${s.userId}`);
+          });
+        } else {
+          console.warn(`⚠️ WARNING: No sockets found in room user:${receiverId}`);
+          console.log(`⚠️ Receiver may not be connected or not on the correct screen`);
+        }
+        
+        // Notify the receiver about incoming call
+        io.to(`user:${receiverId}`).emit('video:incoming-call', {
+          roomName,
+          callerId,
+          receiverId,
+          callerName,
+          timestamp: new Date()
+        });
+        
+        console.log(`✅ video:incoming-call event emitted to room user:${receiverId}`);
+        console.log(`📹 ====================================\n`);
+        
+      } catch (error) {
+        console.error('❌ Error initiating Twilio video call:', error);
+        socket.emit('video:error', { message: 'Failed to initiate video call' });
+      }
+    });
+
+    /**
+     * Twilio Video Call: Accept call
+     */
+    socket.on('video:accept-call', async ({ roomName, callerId, receiverId }) => {
+      try {
+        console.log(`✅ Twilio video call accepted by ${receiverId} in room ${roomName}`);
+        
+        // Notify the caller that call was accepted
+        io.to(`user:${callerId}`).emit('video:call-accepted', {
+          roomName,
+          receiverId,
+          timestamp: new Date()
+        });
+        
+        console.log(`📞 Call acceptance sent to user:${callerId}`);
+        
+      } catch (error) {
+        console.error('Error accepting Twilio video call:', error);
+        socket.emit('video:error', { message: 'Failed to accept call' });
+      }
+    });
+
+    /**
+     * Twilio Video Call: Reject call
+     */
+    socket.on('video:reject-call', async ({ roomName, callerId, reason }) => {
+      try {
+        console.log(`❌ Twilio video call rejected in room ${roomName}`);
+        
+        // Notify the caller that call was rejected
+        io.to(`user:${callerId}`).emit('video:call-rejected', {
+          roomName,
+          reason: reason || 'Call declined',
+          timestamp: new Date()
+        });
+        
+        console.log(`📴 Call rejection sent to user:${callerId}`);
+        
+      } catch (error) {
+        console.error('Error rejecting Twilio video call:', error);
+        socket.emit('video:error', { message: 'Failed to reject call' });
+      }
+    });
+
+    /**
+     * Twilio Video Call: End call
+     */
+    socket.on('video:end-call', async ({ roomName, userId }) => {
+      try {
+        console.log(`📴 Twilio video call ended by ${userId} in room ${roomName}`);
+        
+        // Notify all participants in the room
+        socket.to(roomName).emit('video:call-ended', {
+          endedBy: userId,
+          roomName,
+          timestamp: new Date()
+        });
+        
+        console.log(`📴 Call end notification sent to room ${roomName}`);
+        
+      } catch (error) {
+        console.error('Error ending Twilio video call:', error);
+        socket.emit('video:error', { message: 'Failed to end call' });
       }
     });
 
