@@ -6,6 +6,7 @@ import {
   getDietPlansByAppointment,
   getFoodItems,
   getMyDietPlan,
+  getPatientDietPlans,
   updateDietPlan
 } from '../controllers/doctorDietPlanController.js';
 import { protect } from '../middleware/auth.js';
@@ -98,6 +99,13 @@ router.delete('/:planId', protect, deleteDietPlan);
  * @access  Private (User)
  */
 router.get('/my-plan', protect, getMyDietPlan);
+
+/**
+ * @route   GET /api/diet-plans/patient/:patientId
+ * @desc    Get all diet plans for a patient
+ * @access  Private (Patient or Doctor with access)
+ */
+router.get('/patient/:patientId', protect, getPatientDietPlans);
 
 /**
  * @route   PUT /api/diet-plans/:planId

@@ -358,3 +358,56 @@ export const getMyDietPlan = async (req, res) => {
     });
   }
 };
+
+/**
+ * @desc    Get all diet plans for a patient
+ * @route   GET /api/diet-plans/patient/:patientId
+ * @access  Private (Patient)
+ */
+export const getPatientDietPlans = async (req, res) => {
+  try {
+    const requesterId = req.user.id;
+    const { patientId } = req.params;
+    
+    // Allow users to fetch their own diet plans or doctors to fetch their patients' plans
+    const isOwnPlans = requesterId === patientId;
+    let hasAccess = isOwnPlans;
+    
+    if (!isOwnPlans) {
+      // Check if requester is a doctor with access to this patient
+      const doctor = await Doctor.findOne({ userId: requesterId });
+      if (doctor) {
+        // Check if doctor has appointments with this patient
+        const hasAppointment = doctor.bookedAppointments.some(
+          appointment => appointment.userId?.toString() === patientId
+        );
+        hasAccess = hasAppointment;
+      }
+    }
+    
+    if (!hasAccess) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied. You can only view your own diet plans.'
+      });
+    }
+
+    const dietPlans = await DoctorDietPlan.find({
+      patientId: patientId
+    })
+    .populate('doctorId', 'personalInfo professionalInfo')
+    .sort({ createdAt: -1 });
+
+    res.json({
+      success: true,
+      dietPlans: dietPlans,
+      message: dietPlans.length === 0 ? 'No diet plans found' : `Found ${dietPlans.length} diet plan(s)`
+    });
+  } catch (error) {
+    console.error('Error fetching patient diet plans:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to fetch diet plans'
+    });
+  }
+};
