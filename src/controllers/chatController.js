@@ -1,4 +1,5 @@
 import ChatMessage from '../models/ChatMessage.js';
+import DailyLog from '../models/DailyLog.js';
 import Doctor from '../models/Doctor.js';
 import User from '../models/User.js';
 
@@ -468,3 +469,62 @@ export const deleteChat = async (req, res) => {
     });
   }
 };
+
+/**
+ * @desc    Get patient health stats for a doctor
+ * @route   GET /api/chat/appointment/:appointmentId/patient-stats
+ * @access  Private (Doctor)
+ */
+export const getPatientStats = async (req, res) => {
+  try {
+    const { appointmentId } = req.params;
+    const userId = req.user.id;
+
+    // First check if current user is a doctor
+    const doctor = await Doctor.findOne({ userId });
+    if (!doctor) {
+      return res.status(403).json({ success: false, message: 'Only doctors can access patient stats' });
+    }
+
+    // Find appointment for this doctor
+    const appointment = doctor.bookedAppointments.id(appointmentId);
+    if (!appointment) {
+      return res.status(404).json({ success: false, message: 'Appointment not found' });
+    }
+
+    const patientId = appointment.userId;
+    const patient = await User.findById(patientId).select('userInfo');
+    if (!patient) {
+      return res.status(404).json({ success: false, message: 'Patient not found' });
+    }
+
+    // Get daily logs for the last 7 days
+    const dailyLogs = await DailyLog.find({ userId: patientId })
+      .sort({ date: -1 })
+      .limit(7);
+
+    res.json({
+      success: true,
+      stats: {
+        weight: patient.userInfo?.weight,
+        height: patient.userInfo?.height,
+        bmi: patient.userInfo?.bmi,
+        goalCalories: patient.userInfo?.goalCalories,
+        recentLogs: dailyLogs.map(log => ({
+          date: log.date,
+          achievedCalories: log.achievedCalories,
+          targetCalories: log.targetCalories
+        }))
+      }
+    });
+
+  } catch (error) {
+    console.error('Error fetching patient stats:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Server error',
+      error: error.message
+    });
+  }
+};
+

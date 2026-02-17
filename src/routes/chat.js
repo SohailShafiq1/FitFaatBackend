@@ -3,6 +3,7 @@ import {
     checkChatAccess,
     deleteChat,
     getChatMessages,
+    getPatientStats,
     getUnreadByAppointment,
     getUnreadCount,
     grantChatAccess,
@@ -60,5 +61,12 @@ router.put('/appointment/:appointmentId/read', protect, markMessagesAsRead);
  * @access  Private (Doctor)
  */
 router.post('/appointment/:appointmentId/grant-access', protect, grantChatAccess);
+
+/**
+ * @route   GET /api/chat/appointment/:appointmentId/patient-stats
+ * @desc    Get patient health stats (doctor only)
+ * @access  Private
+ */
+router.get('/appointment/:appointmentId/patient-stats', protect, getPatientStats);
 
 export default router;

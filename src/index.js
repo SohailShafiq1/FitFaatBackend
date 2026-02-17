@@ -70,7 +70,7 @@ const io = initializeSocketIO(httpServer);
 
 // Start server
 const PORT = process.env.PORT || 5000;
-httpServer.listen(PORT, () => {
+httpServer.listen(PORT, '0.0.0.0', () => {
   console.log(`Server running on port ${PORT}`);
   console.log('Socket.io initialized for real-time chat');
 });
