@@ -861,19 +861,40 @@ export const initializeSocketIO = (httpServer) => {
      */
     socket.on('video:accept-call', async ({ roomName, callerId, receiverId }) => {
       try {
-        console.log(`✅ Twilio video call accepted by ${receiverId} in room ${roomName}`);
+        console.log(`\n✅ ====== VIDEO CALL ACCEPTANCE ======`);
+        console.log(`✅ Call accepted by: ${receiverId}`);
+        console.log(`✅ Caller to notify: ${callerId}`);
+        console.log(`✅ Room: ${roomName}`);
+        console.log(`✅ Looking for caller in socket room: user:${callerId}`);
+        
+        // Debug: Check caller's socket connection
+        const callerSockets = await io.in(`user:${callerId}`).fetchSockets();
+        console.log(`✅ Found ${callerSockets.length} socket(s) for caller in room user:${callerId}`);
+        
+        if (callerSockets.length > 0) {
+          callerSockets.forEach((s, idx) => {
+            console.log(`✅   Caller Socket ${idx + 1}: ID=${s.id}, UserID=${s.userId}`);
+          });
+        } else {
+          console.warn(`⚠️ WARNING: No sockets found for caller in room user:${callerId}`);
+          console.log(`⚠️ Caller may not be connected or in wrong room`);
+        }
         
         // Notify the caller that call was accepted
-        io.to(`user:${callerId}`).emit('video:call-accepted', {
+        const acceptanceData = {
           roomName,
           receiverId,
           timestamp: new Date()
-        });
+        };
         
-        console.log(`📞 Call acceptance sent to user:${callerId}`);
+        console.log(`✅ Emitting video:call-accepted with data:`, acceptanceData);
+        io.to(`user:${callerId}`).emit('video:call-accepted', acceptanceData);
+        
+        console.log(`✅ ✅ video:call-accepted event emitted to room user:${callerId}`);
+        console.log(`✅ ====================================\n`);
         
       } catch (error) {
-        console.error('Error accepting Twilio video call:', error);
+        console.error('❌ Error accepting Twilio video call:', error);
         socket.emit('video:error', { message: 'Failed to accept call' });
       }
     });

@@ -146,6 +146,7 @@ export const getDoctorStatus = async (req, res) => {
       success: true,
       doctor: {
         id: doctor._id,
+        userId: userId, // Include original User account ID for socket communication
         status: doctor.status,
         submittedAt: doctor.submittedAt,
         approvedAt: doctor.approvedAt,
