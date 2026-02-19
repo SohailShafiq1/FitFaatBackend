@@ -122,24 +122,24 @@ const dailyLogSchema = new mongoose.Schema({
 
 // Pre-save hook to recalculate completion percentages
 dailyLogSchema.pre('save', function(next) {
-  // Calculate calorie completion percentage
+  // Calculate calorie completion percentage (cap at 100%)
   if (this.targetCalories > 0) {
-    this.calorieCompletionPercentage = Math.round(
+    this.calorieCompletionPercentage = Math.min(100, Math.round(
       (this.achievedCalories / this.targetCalories) * 100
-    );
+    ));
   }
   
-  // Calculate hydration completion percentage
+  // Calculate hydration completion percentage (cap at 100%)
   if (this.targetHydration > 0) {
-    this.hydrationCompletionPercentage = Math.round(
+    this.hydrationCompletionPercentage = Math.min(100, Math.round(
       (this.achievedHydration / this.targetHydration) * 100
-    );
+    ));
   }
   
-  // Calculate overall completion percentage (average of both)
-  this.completionPercentage = Math.round(
+  // Calculate overall completion percentage (average of both, capped at 100%)
+  this.completionPercentage = Math.min(100, Math.round(
     (this.calorieCompletionPercentage + this.hydrationCompletionPercentage) / 2
-  );
+  ));
   
   // Update performance rating based on completion
   if (this.completionPercentage >= 90) {

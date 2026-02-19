@@ -491,6 +491,24 @@ export const completeDay = async (req, res) => {
     currentDayLog.status = 'finished';
     currentDayLog.lock = true; // Lock the day
     currentDayLog.isCompleted = true;
+    
+    // Explicitly ensure completion percentages don't exceed 100% (backup safeguard)
+    if (currentDayLog.targetCalories > 0) {
+      currentDayLog.calorieCompletionPercentage = Math.min(100, Math.round(
+        (currentDayLog.achievedCalories / currentDayLog.targetCalories) * 100
+      ));
+    }
+    
+    if (currentDayLog.targetHydration > 0) {
+      currentDayLog.hydrationCompletionPercentage = Math.min(100, Math.round(
+        (currentDayLog.achievedHydration / currentDayLog.targetHydration) * 100
+      ));
+    }
+    
+    currentDayLog.completionPercentage = Math.min(100, Math.round(
+      (currentDayLog.calorieCompletionPercentage + currentDayLog.hydrationCompletionPercentage) / 2
+    ));
+    
     await currentDayLog.save();
 
     // Calculate surplus/deficit
@@ -510,6 +528,55 @@ export const completeDay = async (req, res) => {
         nextDayLog.targetCalories = newTargetCalories;
         nextDayLog.calorieSurplus = calorieSurplus;
         await nextDayLog.save();
+      }
+    } else if (dayNumber === 7) {
+      // Day 7 completed - create new weekly cycle
+      console.log('[completeDay] Day 7 completed, creating new weekly cycle...');
+      
+      // First, save current week to user profile
+      await saveCompletedWeekToUser(weeklyTrackingId, weeklyTracking.userId);
+      
+      // Create new weekly plan starting from tomorrow
+      const newStartDate = new Date();
+      newStartDate.setDate(newStartDate.getDate() + 1); // Start tomorrow
+      
+      const newWeeklyPlan = await createNewWeeklyPlanInternal(
+        weeklyTracking.userId,
+        weeklyTracking.baseTargetCalories,
+        weeklyTracking.baseTargetHydration,
+        newStartDate
+      );
+      
+      if (newWeeklyPlan) {
+        // Store new weekly tracking ID for the user
+        // This will be used by the frontend to fetch the new cycle
+        console.log('[completeDay] New weekly cycle created:', newWeeklyPlan.weeklyTrackingId);
+        
+        // Return the new weekly tracking ID so frontend can switch to it
+        return res.status(200).json({
+          success: true,
+          message: 'Week completed! New cycle started.',
+          data: {
+            completedDay: currentDayLog,
+            weekCompleted: true,
+            newWeeklyTrackingId: newWeeklyPlan.weeklyTrackingId,
+            calorieSurplus,
+            weeklyStats: weeklyTracking.weeklyStats
+          }
+        });
+      } else {
+        // Failed to create new weekly plan
+        console.error('[completeDay] Failed to create new weekly plan');
+        return res.status(500).json({
+          success: false,
+          message: 'Week completed but failed to create new cycle. Please contact support.',
+          data: {
+            completedDay: currentDayLog,
+            weekCompleted: false,
+            calorieSurplus,
+            weeklyStats: weeklyTracking.weeklyStats
+          }
+        });
       }
     }
 
@@ -593,6 +660,72 @@ export const getWeeklyProgress = async (req, res) => {
       message: 'Error fetching weekly progress',
       error: error.message
     });
+  }
+};
+
+// Internal function to create weekly plan (used by cycling)
+const createNewWeeklyPlanInternal = async (userId, baseTargetCalories, baseTargetHydration, startDate) => {
+  try {
+    // Calculate week dates
+    const weekStart = new Date(startDate);
+    weekStart.setHours(0, 0, 0, 0);
+    
+    const weekEnd = new Date(weekStart);
+    weekEnd.setDate(weekEnd.getDate() + 6);
+    weekEnd.setHours(23, 59, 59, 999);
+
+    // Create 7 daily logs
+    const dailyLogs = [];
+    for (let day = 1; day <= 7; day++) {
+      const logDate = new Date(weekStart);
+      logDate.setDate(logDate.getDate() + (day - 1));
+
+      const dailyLog = new DailyLog({
+        userId,
+        dayNumber: day,
+        date: logDate.toISOString().split('T')[0],
+        targetCalories: baseTargetCalories,
+        achievedCalories: 0,
+        calorieLevel: 3,
+        targetHydration: baseTargetHydration,
+        achievedHydration: 0,
+        meals: [],
+        status: day === 1 ? 'active' : 'locked',
+        lock: false,
+        isCompleted: false,
+        completionPercentage: 0,
+        calorieCompletionPercentage: 0,
+        hydrationCompletionPercentage: 0,
+        performanceRating: 'not-started',
+        calorieSurplus: 0
+      });
+
+      const savedLog = await dailyLog.save();
+      dailyLogs.push(savedLog._id);
+    }
+
+    // Create weekly tracking document
+    const weeklyTracking = new WeeklyTracking({
+      userId,
+      weekStartDate: weekStart,
+      weekEndDate: weekEnd,
+      baseTargetCalories,
+      baseTargetHydration,
+      dailyLogs: dailyLogs,
+      status: 'active'
+    });
+
+    const savedWeekly = await weeklyTracking.save();
+    
+    return {
+      weeklyTrackingId: savedWeekly._id,
+      dailyLogs: dailyLogs,
+      weekStart: weekStart.toISOString().split('T')[0],
+      weekEnd: weekEnd.toISOString().split('T')[0]
+    };
+  } catch (error) {
+    console.error('[createNewWeeklyPlanInternal] ERROR:', error);
+    return null;
   }
 };
 
