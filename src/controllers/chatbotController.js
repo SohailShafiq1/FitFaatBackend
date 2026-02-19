@@ -1,6 +1,7 @@
 import { validationResult } from 'express-validator';
 import ChatBotChat from '../models/ChatBotChat.js';
 import User from '../models/User.js';
+import WeeklyTracking from '../models/WeeklyTracking.js';
 import { processAIChat } from '../services/geminiService.js';
 
 /**
@@ -246,8 +247,97 @@ export const sendMessage = async (req, res) => {
     // Reverse to get chronological order
     const conversationHistory = recentHistory.reverse();
 
-    // Process message through AI service
-    const aiResult = await processAIChat(message, conversationHistory);
+    // Fetch user context for personalized responses
+    let userContext = null;
+    try {
+      console.log('🔍 Starting user context fetch for userId:', userId);
+      
+      const user = await User.findById(userId).select('userInfo completedWeeks currentWeeklyTrackingId');
+      console.log('👤 User found:', {
+        exists: !!user,
+        hasUserInfo: !!user?.userInfo,
+        hasCurrentWeeklyTrackingId: !!user?.currentWeeklyTrackingId,
+        fitnessGoal: user?.userInfo?.fitnessGoal,
+        currentWeeklyTrackingId: user?.currentWeeklyTrackingId
+      });
+      
+      if (!user) {
+        console.log('❌ No user found with ID:', userId);
+        return res.status(404).json({ success: false, message: 'User not found' });
+      }
+      
+      if (!user.userInfo) {
+        console.log('⚠️ User exists but no userInfo found');
+      }
+      
+      if (!user.currentWeeklyTrackingId) {
+        console.log('⚠️ User exists but no currentWeeklyTrackingId');
+      }
+      
+      const currentWeeklyTracking = user.currentWeeklyTrackingId ? 
+        await WeeklyTracking.findById(user.currentWeeklyTrackingId).populate('dailyLogs') : null;
+      
+      console.log('📅 Weekly tracking:', {
+        exists: !!currentWeeklyTracking,
+        hasDailyLogs: !!currentWeeklyTracking?.dailyLogs?.length,
+        dailyLogsCount: currentWeeklyTracking?.dailyLogs?.length || 0
+      });
+      
+      if (user && user.userInfo) {
+        const fitnessGoal = user.userInfo.fitnessGoal || 2; // Default to muscle gain
+        const goalNames = {
+          1: 'Weight Loss',
+          2: 'Muscle Gain', 
+          3: 'Weight Gain'
+        };
+        
+        let todayLog = null;
+        if (currentWeeklyTracking && currentWeeklyTracking.dailyLogs) {
+          // Get today's active daily log
+          const today = new Date().toISOString().split('T')[0];
+          console.log('📍 Looking for today\'s log:', today);
+          
+          todayLog = currentWeeklyTracking.dailyLogs.find(log => 
+            log.date === today && log.status === 'active'
+          );
+          
+          console.log('📊 Today\'s log:', {
+            found: !!todayLog,
+            date: todayLog?.date,
+            status: todayLog?.status,
+            calories: todayLog?.achievedCalories || 0,
+            targetCalories: todayLog?.targetCalories || 'N/A'
+          });
+        }
+        
+        // Create user context even without today's log
+        userContext = {
+          fitnessGoal: fitnessGoal,
+          goalName: goalNames[fitnessGoal],
+          currentCalories: todayLog?.achievedCalories || 0,
+          targetCalories: todayLog?.targetCalories || 2000,
+          currentHydration: todayLog?.achievedHydration || 0,
+          targetHydration: todayLog?.targetHydration || 2.5,
+          completionPercentage: Math.round(((todayLog?.achievedCalories || 0) / (todayLog?.targetCalories || 2000)) * 100),
+          bmi: user.userInfo.bmi || 'Not available'
+        };
+        
+        console.log('✅ User Context Created:', {
+          goal: userContext.goalName,
+          progress: `${userContext.currentCalories}/${userContext.targetCalories} cal`,
+          fitnessGoal: userContext.fitnessGoal,
+          completionPercentage: userContext.completionPercentage
+        });
+        
+        console.log('🎯 CONTEXT READY - Sending to AI with user goal:', userContext.goalName);
+      }
+    } catch (contextError) {
+      console.warn('⚠️ Could not fetch user context:', contextError.message);
+      // Continue without context - AI will still work but won't be personalized
+    }
+
+    // Process message through AI service with user context
+    const aiResult = await processAIChat(message, chatSessionId, conversationHistory, userContext);
 
     // Save AI response to database
     const assistantMessage = await ChatBotChat.create({

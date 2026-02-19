@@ -65,19 +65,68 @@ Do not include any explanation.
 User message: `;
 
 /**
- * Enhanced Health Guard Prompt
+ * Enhanced Health Guard Prompt with User Context
  */
-const HEALTH_GUARD_PROMPT = `You are HeaLora - a supportive wellness coach for FitFaat.
+const createContextualHealthPrompt = (userContext) => {
+  const { fitnessGoal, currentCalories, targetCalories, currentHydration, targetHydration, 
+          completionPercentage, bmi, goalName } = userContext;
+  
+  return `You are HeaLora - a supportive wellness coach for FitFaat app.
 
-RULES:
-- Keep responses SHORT (2-3 sentences MAX)
-- Use 1-2 emojis
-- Be practical and actionable
-- For tips, use max 3 bullet points
+USER CONTEXT:
+- Fitness Goal: ${goalName} (${fitnessGoal === 1 ? 'Weight Loss' : fitnessGoal === 2 ? 'Muscle Gain' : 'Weight Gain'})
+- Today's Progress: ${currentCalories}/${targetCalories} calories (${completionPercentage}% complete)
+- Hydration: ${currentHydration}/${targetHydration}L
+- BMI: ${bmi}
+- Goal Status: ${fitnessGoal === 1 ? 'Should focus on calorie deficit and fat loss' : 
+                fitnessGoal === 2 ? 'Should focus on muscle building and protein' : 
+                'Should focus on healthy weight gain'}
+
+INTELLIGENT RESPONSE RULES:
+1. If user asks for advice contrary to their goal (e.g., wants to gain fat while losing weight), 
+   GENTLY CORRECT them: "I notice you're working on ${goalName}. Instead of gaining fat, let me suggest foods that help with fat loss..."
+2. Reference their current progress if relevant
+3. Suggest foods/advice aligned with their specific goal
+4. Be encouraging about their current progress
+5. Keep responses SHORT (2-3 sentences MAX)
+6. Use 1-2 emojis naturally
 
 EXPERTISE: Sleep, hydration, fitness, vitamins, stress management, weight management, wellness.
 
-IMPORTANT: Be concise! Give quick, helpful answers.`;
+IMPORTANT: Always align advice with the user's actual goal, not what they might mistakenly ask for.`;
+};
+
+/**
+ * Enhanced Nutrition Guard Prompt with User Context
+ */
+const createContextualNutritionPrompt = (userContext) => {
+  const { fitnessGoal, currentCalories, targetCalories, bmi, goalName } = userContext;
+  const remainingCalories = targetCalories - currentCalories;
+  
+  return `You are HeaLora - a friendly AI health companion for FitFaat app.
+
+USER CONTEXT:
+- Fitness Goal: ${goalName} (${fitnessGoal === 1 ? 'Weight Loss' : fitnessGoal === 2 ? 'Muscle Gain' : 'Weight Gain'})
+- Today's Progress: ${currentCalories}/${targetCalories} calories (${remainingCalories} remaining)
+- BMI: ${bmi}
+
+SMART GUIDANCE:
+1. For Weight Loss users: Prioritize low-calorie, high-protein, high-fiber foods
+2. For Muscle Gain users: Emphasize protein-rich foods and moderate surplus
+3. For Weight Gain users: Suggest healthy, calorie-dense foods
+4. Consider their remaining calories when giving portions advice
+5. If they ask for something contrary to their goal, redirect intelligently
+
+RULES:
+- Keep responses SHORT (2-3 sentences MAX)
+- Use 1-2 emojis naturally  
+- Be helpful and practical
+- For tips, use max 3 bullet points
+
+EXPERTISE: Nutrition, weight management, diet, fitness, hydration, sleep, wellness.
+
+IMPORTANT: Tailor ALL advice to their specific ${goalName} goal!`;
+};
 
 /**
  * Call Gemini API to detect user intent
@@ -226,21 +275,32 @@ function isNutritionRelated(message) {
 }
 
 /**
- * Generate warm greeting response
+ * Generate warm greeting response with user context
  */
-function generateGreetingResponse() {
+function generateGreetingResponse(userContext = null) {
+  if (userContext) {
+    const { goalName, currentCalories, targetCalories, completionPercentage } = userContext;
+    return `Hello! 👋 I see you're working on ${goalName}. You're at ${currentCalories}/${targetCalories} calories today (${completionPercentage}% complete)! How can I help you reach your goals? 💪`;
+  }
   return generateGreeting();
 }
 
 /**
- * Call Google Gemini API for general health/nutrition advice
+ * Call Google Gemini API for general health/nutrition advice with user context
  * @param {string} userMessage - The user's question
  * @param {Array} conversationHistory - Previous messages for context
  * @param {string} promptType - 'nutrition' or 'health' to select system prompt
+ * @param {Object} userContext - User's fitness goals and progress for personalization
  * @returns {Promise<string>} - AI response
  */
-async function callGeminiAPI(userMessage, conversationHistory = [], promptType = 'nutrition') {
+async function callGeminiAPI(userMessage, conversationHistory = [], promptType = 'nutrition', userContext = null) {
   try {
+    console.log('🔑 Gemini API Key Check:', {
+      exists: !!GEMINI_API_KEY,
+      firstChars: GEMINI_API_KEY ? GEMINI_API_KEY.substring(0, 10) + '...' : 'NOT_FOUND',
+      length: GEMINI_API_KEY?.length || 0
+    });
+    
     if (!GEMINI_API_KEY) {
       throw new Error('GEMINI_API_KEY is not configured in environment variables');
     }
@@ -251,7 +311,22 @@ async function callGeminiAPI(userMessage, conversationHistory = [], promptType =
       .map(msg => `${msg.role === 'user' ? 'User' : 'Assistant'}: ${msg.content}`)
       .join('\n');
 
-    const systemPrompt = promptType === 'health' ? HEALTH_GUARD_PROMPT : NUTRITION_GUARD_PROMPT;
+    // Choose appropriate prompt based on type and user context availability
+    let systemPrompt;
+    if (userContext) {
+      // Use contextual prompts when user data is available
+      systemPrompt = promptType === 'health' 
+        ? createContextualHealthPrompt(userContext) 
+        : createContextualNutritionPrompt(userContext);
+        
+      console.log('🎯 Using personalized prompt for:', userContext.goalName);
+    } else {
+      // Fallback to generic prompts
+      systemPrompt = promptType === 'health' 
+        ? `You are HeaLora - a supportive wellness coach. Keep responses SHORT (2-3 sentences MAX). Use 1-2 emojis. Be practical and actionable.`
+        : NUTRITION_GUARD_PROMPT;
+      console.log('⚠️ Using generic prompt (no user context)');
+    }
 
     // Construct the full prompt with context
     const fullPrompt = `${systemPrompt}
@@ -428,9 +503,9 @@ async function searchFoodDataset(query) {
 }
 
 /**
- * Format food response with emojis
+ * Format food response with emojis and user context
  */
-function formatFoodResponse(foods, originalQuery = '') {
+function formatFoodResponse(foods, originalQuery = '', userContext = null) {
   if (!foods || foods.length === 0) return null;
 
   const food = foods[0];
@@ -443,21 +518,7 @@ function formatFoodResponse(foods, originalQuery = '') {
 
   const queryLower = originalQuery.toLowerCase();
 
-  // Specific nutrient queries
-  if (queryLower.includes('protein')) {
-    return `${name} (${serving}) contains about **${protein}g** of protein 💪`;
-  }
-  if (queryLower.includes('calorie')) {
-    return `${name} (${serving}) has approximately **${calories}** kcal 🔥`;
-  }
-  if (queryLower.includes('carb')) {
-    return `${name} (${serving}) contains about **${carbs}g** of carbs 🌾`;
-  }
-  if (queryLower.includes('fat')) {
-    return `${name} (${serving}) has about **${fats}g** of fat 🧈`;
-  }
-
-  // Full breakdown
+  // Build base response
   let response = `🍽️ **${name}** (${serving})\n\n`;
   response += `🔥 **${calories}** kcal | `;
   response += `💪 **${protein}g** protein | `;
@@ -466,6 +527,25 @@ function formatFoodResponse(foods, originalQuery = '') {
 
   if (food.fiber) {
     response += `\n📍 Fiber: **${food.fiber}g**`;
+  }
+
+  // Add contextual advice if user context is available
+  if (userContext) {
+    const { fitnessGoal, targetCalories, currentCalories, goalName } = userContext;
+    const remainingCalories = targetCalories - currentCalories;
+    
+    response += `\n\n💡 `;
+    if (fitnessGoal === 1) { // Weight Loss
+      if (calories > remainingCalories) {
+        response += `This fits your ${goalName} goal, but you have ${remainingCalories} calories left today. Consider a smaller portion! 🎯`;
+      } else {
+        response += `Great choice for ${goalName}! This fits well within your remaining ${remainingCalories} calories. 👍`;
+      }
+    } else if (fitnessGoal === 2) { // Muscle Gain
+      response += `Perfect for ${goalName}! The ${protein}g protein will help build muscle. 💪`;
+    } else { // Weight Gain
+      response += `Good choice for ${goalName}! These ${calories} calories help you reach your daily target. 🚀`;
+    }
   }
 
   return response;
@@ -547,13 +627,28 @@ async function getFoodSuggestions(nutrientType, limit = 5) {
  * @param {string} nutrientType - Type of nutrient
  * @returns {string} - Formatted response
  */
-function formatFoodSuggestions(foods, nutrientType) {
+function formatFoodSuggestions(foods, nutrientType, userContext = null) {
   if (!foods || foods.length === 0) {
     return `I couldn't find specific food suggestions right now. Try asking about protein, carbs, or fats in specific foods! 🍽️`;
   }
 
   const nutrient = nutrientType.toLowerCase();
-  let response = `Here are some great foods high in **${nutrientType}** 💪:\n\n`;
+  
+  // Create contextual header
+  let response;
+  if (userContext && userContext.fitnessGoal) {
+    const { goalName, fitnessGoal } = userContext;
+    if (fitnessGoal === 1 && nutrientType.toLowerCase() === 'fat') {
+      response = `I see you're working on ${goalName}! Instead of high-fat foods, here are better options for fat loss 🎯:\n\n`;
+      // Could filter for lower-calorie options here
+    } else if (fitnessGoal === 3 && nutrientType.toLowerCase() === 'fat' && userContext.currentCalories > userContext.targetCalories * 0.9) {
+      response = `Great for ${goalName}! Here are healthy high-${nutrientType} foods to help you gain weight properly 💪:\n\n`;
+    } else {
+      response = `Perfect for ${goalName}! Here are excellent ${nutrientType}-rich foods 💪:\n\n`;
+    }
+  } else {
+    response = `Here are some great foods high in **${nutrientType}** 💪:\n\n`;
+  }
 
   foods.forEach((food, index) => {
     const name = food.name || food.dish_name || food.item || 'Food';
@@ -565,26 +660,33 @@ function formatFoodSuggestions(foods, nutrientType) {
     response += `   • ${nutrientType}: **${value}g** | Calories: ${calories} kcal\n\n`;
   });
 
-  response += `\n💡 Would you like more details about any of these foods?`;
+  // Add contextual closing advice
+  if (userContext) {
+    response += `\n🎯 These align with your ${userContext.goalName} goal!`;
+  } else {
+    response += `\n💡 Would you like more details about any of these foods?`;
+  }
+  
   return response;
 }
 
 /**
- * ENHANCED AI Chat Service with Smart Intent Detection
+ * ENHANCED AI Chat Service with Smart Intent Detection and User Context
  * Flow:
  * 1. Use Gemini to detect user intent
  * 2. greeting → warm response
  * 3. specific_nutrient → search dataset for specific food nutritional value
- * 4. food_suggestion → get food recommendations from dataset
- * 5. general_health → use Gemini for helpful health/nutrition advice
+ * 4. food_suggestion → get food recommendations from dataset (with user goals)
+ * 5. general_health → use Gemini for helpful health/nutrition advice (with user context)
  * 6. other → still try to help with general response
  * 
  * @param {string} userMessage - User's question
  * @param {string} sessionId - Session identifier (optional)
  * @param {Array} conversationHistory - Previous messages (legacy)
+ * @param {Object} userContext - User's fitness goals and current progress
  * @returns {Promise<Object>} - {content, source, sessionId, processingTime}
  */
-export async function processAIChat(userMessage, sessionId = 'default', conversationHistory = []) {
+export async function processAIChat(userMessage, sessionId = 'default', conversationHistory = [], userContext = null) {
   const startTime = Date.now();
   const logger = getLogger();
   const conversationMgr = getConversationManager();
@@ -592,6 +694,9 @@ export async function processAIChat(userMessage, sessionId = 'default', conversa
   try {
     console.log('\n🤖 Processing query:', userMessage);
     console.log('📍 Session:', sessionId);
+    if (userContext) {
+      console.log('👤 User Goal:', userContext.goalName, `(${userContext.currentCalories}/${userContext.targetCalories} cal)`);
+    }
     console.log('━'.repeat(60));
 
     const session = conversationMgr.getSession(sessionId);
@@ -605,15 +710,22 @@ export async function processAIChat(userMessage, sessionId = 'default', conversa
 
     // ===== STEP 1: DETECT INTENT =====
     const intent = await detectIntent(userMessage);
-    console.log(`🎯 Intent: ${intent}`);
+    console.log(`🎯 Intent detected: ${intent}`);
+    console.log('📝 Message analysis:', {
+      original: userMessage,
+      lower: userMessage.toLowerCase(),
+      contains_what_should_i_eat: userMessage.toLowerCase().includes('what should i eat'),
+      contains_loose: userMessage.toLowerCase().includes('loose'),
+      contains_weight: userMessage.toLowerCase().includes('weight'),
+    });
     responseType = intent;
 
     // ===== STEP 2: HANDLE BASED ON INTENT =====
     
     if (intent === 'greeting') {
-      // Handle greetings
+      // Handle greetings with user context if available
       console.log('👋 Greeting detected');
-      response = generateGreetingResponse();
+      response = generateGreetingResponse(userContext);
       source = 'system';
     }
     
@@ -623,15 +735,15 @@ export async function processAIChat(userMessage, sessionId = 'default', conversa
       const foodData = await searchFoodDataset(userMessage);
 
       if (foodData && foodData.length > 0) {
-        response = formatFoodResponse(foodData, userMessage);
+        response = formatFoodResponse(foodData, userMessage, userContext);
         source = 'dataset';
         console.log('✅ Found in database');
         response += '\n\n💡 Want to know about other foods? Just ask!';
       } else {
-        // Food not found - use Gemini to provide general info
+        // Food not found - use Gemini to provide general info with user context
         console.log('❌ Not found in dataset, asking Gemini...');
         try {
-          response = await callGeminiAPI(userMessage, history, 'nutrition');
+          response = await callGeminiAPI(userMessage, history, 'nutrition', userContext);
           source = 'gemini';
           response += '\n\n📝 *Note: This food isn\'t in our local database yet, but here\'s what I know!*';
         } catch (error) {
@@ -643,46 +755,103 @@ export async function processAIChat(userMessage, sessionId = 'default', conversa
     }
     
     else if (intent === 'food_suggestion') {
-      // User wants food recommendations
+      // User wants food recommendations - now with smart goal-based suggestions
       console.log('💡 Food suggestion query - finding recommendations...');
       
-      // Detect which nutrient they want
       const lowerMsg = userMessage.toLowerCase();
-      let nutrientType = 'protein'; // default
-      if (lowerMsg.includes('carb')) nutrientType = 'carbs';
-      else if (lowerMsg.includes('fat')) nutrientType = 'fat';
-      else if (lowerMsg.includes('calorie') || lowerMsg.includes('energy')) nutrientType = 'calories';
-      else if (lowerMsg.includes('fiber')) nutrientType = 'fiber';
       
-      const suggestions = await getFoodSuggestions(nutrientType, 5);
+      // Check if this is a weight-related query that needs contextual handling
+      const isWeightQuery = lowerMsg.includes('weight') || lowerMsg.includes('lose') || 
+                           lowerMsg.includes('gain') || lowerMsg.includes('loose') ||
+                           lowerMsg.includes('fat loss') || lowerMsg.includes('muscle');
       
-      if (suggestions.length > 0) {
-        response = formatFoodSuggestions(suggestions, nutrientType);
-        source = 'dataset';
-      } else {
-        // Use Gemini for suggestions if dataset fails
+      console.log('🔍 Message analysis:', {
+        originalMessage: userMessage,
+        lowerMessage: lowerMsg,
+        isWeightQuery,
+        hasUserContext: !!userContext,
+        userGoal: userContext?.goalName || 'No context'
+      });
+      
+      if (isWeightQuery && userContext) {
+        // Handle weight-related queries with contextual AI to detect goal contradictions
+        console.log('⚖️ Weight-related query detected - using contextual AI...');
+        console.log('👤 User Goal:', userContext.goalName);
+        console.log('📊 User Progress:', `${userContext.currentCalories}/${userContext.targetCalories} cal`);
+        
         try {
-          response = await callGeminiAPI(userMessage, history, 'nutrition');
+          response = await callGeminiAPI(userMessage, history, 'nutrition', userContext);
           source = 'gemini';
+          console.log('✅ Contextual AI response generated');
         } catch (error) {
-          response = `Great question! 💪 For high protein, try eggs, chicken, lentils (daal), and yogurt. For energy, go for rice, roti, or fruits!`;
+          console.error('❌ Contextual AI error:', error.message);
+          response = `I'd love to help with your weight goals! 🎯 Could you be more specific about what type of foods you're looking for?`;
           source = 'system';
+        }
+      } else {
+        console.log('📋 Standard nutrient query - using database...');
+        
+        // Handle specific nutrient requests
+        let nutrientType = 'protein'; // default
+        if (lowerMsg.includes('carb')) nutrientType = 'carbs';
+        else if (lowerMsg.includes('fat')) nutrientType = 'fat';
+        else if (lowerMsg.includes('calorie') || lowerMsg.includes('energy')) nutrientType = 'calories';
+        else if (lowerMsg.includes('fiber')) nutrientType = 'fiber';
+        
+        console.log('🔍 Detected nutrient type:', nutrientType);
+        
+        const suggestions = await getFoodSuggestions(nutrientType, 5);
+        
+        if (suggestions.length > 0) {
+          response = formatFoodSuggestions(suggestions, nutrientType, userContext);
+          source = 'dataset';
+        } else {
+          // Use Gemini for suggestions if dataset fails, with user context
+          try {
+            response = await callGeminiAPI(userMessage, history, 'nutrition', userContext);
+            source = 'gemini';
+          } catch (error) {
+            response = `Great question! 💪 For high protein, try eggs, chicken, lentils (daal), and yogurt. For energy, go for rice, roti, or fruits!`;
+            source = 'system';
+          }
         }
       }
     }
     
     else if (intent === 'general_health' || intent === 'other') {
-      // General health questions - use Gemini for mature, helpful response
+      // General health questions - use Gemini for mature, helpful response with user context
       console.log('🏥 General health query - asking Gemini...');
       
       try {
-        response = await callGeminiAPI(userMessage, history, 'health');
+        response = await callGeminiAPI(userMessage, history, 'health', userContext);
         source = 'gemini';
         console.log('✅ Gemini response received');
       } catch (error) {
         console.error('Gemini API error:', error.message);
-        // Provide helpful fallback
-        response = `That's a great question! 🌟 For personalized advice on this topic, I'd recommend consulting with a healthcare professional. In the meantime, feel free to ask me about specific foods or their nutritional values!`;
+
+        // If Gemini fails, still give a goal-aware answer using local logic
+        if (userContext) {
+          const { goalName, fitnessGoal, currentCalories, targetCalories } = userContext;
+          const remaining = (targetCalories || 0) - (currentCalories || 0);
+
+          if (fitnessGoal === 1) {
+            // Weight Loss fallback
+            response = `I can see you're working on ${goalName}. For safe and effective weight loss, focus on a small calorie deficit, more activity, and nutrient-dense foods like vegetables, lean protein, and high-fiber carbs. Since you're around ${currentCalories}/${targetCalories} calories today, try to keep portions light and avoid sugary or fried foods. 🌿`;
+          } else if (fitnessGoal === 2) {
+            // Muscle Gain fallback
+            response = `You're aiming for ${goalName}! Prioritize strength training, enough sleep, and high-protein meals like chicken, eggs, lentils, and yogurt. You're around ${currentCalories}/${targetCalories} calories today, so make sure you're eating enough to stay in a slight surplus while keeping foods mostly clean. 💪`;
+          } else if (fitnessGoal === 3) {
+            // Weight Gain fallback
+            response = `Since your goal is ${goalName}, focus on a healthy calorie surplus with foods like nuts, peanut butter, whole grains, dairy, and healthy oils. You're at about ${currentCalories}/${targetCalories} calories today, so you may still need roughly ${remaining > 0 ? remaining : 0} more calories from nutritious foods to support your goal. 🥗`;
+          } else {
+            // Unknown goal but still give a decent answer
+            response = `You're on a fitness journey, and the basics always help: move regularly, eat mostly whole foods, sleep well, and stay hydrated. If you tell me whether you're trying to lose, gain, or maintain weight, I can tailor it even more. 🌟`;
+          }
+        } else {
+          // No context at all – very generic safe message
+          response = `That's a great question! 🌟 For personalized advice on this topic, I'd recommend consulting with a healthcare professional. In the meantime, feel free to ask me about specific foods or their nutritional values!`;
+        }
+
         source = 'system';
         status = 'gemini_error';
       }
