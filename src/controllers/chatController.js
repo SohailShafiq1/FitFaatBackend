@@ -1,7 +1,27 @@
+import mongoose from 'mongoose';
 import ChatMessage from '../models/ChatMessage.js';
 import DailyLog from '../models/DailyLog.js';
 import Doctor from '../models/Doctor.js';
 import User from '../models/User.js';
+
+/**
+ * Helper: get all possible recipientId values for the current user.
+ * For regular users this is [User._id].
+ * For doctors this is [User._id, Doctor._id] because messages sent TO 
+ * a doctor store Doctor._id as recipientId.
+ */
+const getRecipientIds = async (userId) => {
+  const ids = [new mongoose.Types.ObjectId(userId)];
+  try {
+    const doctor = await Doctor.findOne({ userId });
+    if (doctor) {
+      ids.push(new mongoose.Types.ObjectId(doctor._id));
+    }
+  } catch (e) {
+    // ignore – user is not a doctor
+  }
+  return ids;
+};
 
 /**
  * Helper function to check chat access and sending permissions
@@ -368,11 +388,12 @@ export const markMessagesAsRead = async (req, res) => {
 export const getUnreadCount = async (req, res) => {
   try {
     const userId = req.user.id;
-    console.log(`GET /api/chats/unread-count called for user: ${userId}`);
+    const recipientIds = await getRecipientIds(userId);
+    console.log(`GET /api/chats/unread-count called for user: ${userId}, recipientIds: ${recipientIds}`);
     
-    // Count unread messages for this user
+    // Count unread messages for this user (match any of their IDs)
     const unreadCount = await ChatMessage.countDocuments({
-      recipientId: userId,
+      recipientId: { $in: recipientIds },
       isRead: false
     });
 
@@ -398,14 +419,38 @@ export const getUnreadCount = async (req, res) => {
 export const getUnreadByAppointment = async (req, res) => {
   try {
     const userId = req.user.id;
+    const recipientIds = await getRecipientIds(userId);
     
-    // Get all messages grouped by appointmentId
+    console.log(`\n🔍 [DEBUG getUnreadByAppointment] userId: ${userId}`);
+    console.log(`🔍 [DEBUG] recipientIds: ${recipientIds.map(id => id.toString()).join(', ')}`);
+    
+    // First, let's see ALL unread messages in database (for debugging)
+    const allUnreadForUser = await ChatMessage.find({
+      recipientId: { $in: recipientIds },
+      isRead: false
+    }).select('appointmentId recipientId senderId isRead createdAt message').lean();
+    
+    console.log(`🔍 [DEBUG] Total unread messages found: ${allUnreadForUser.length}`);
+    allUnreadForUser.forEach((msg, i) => {
+      console.log(`  [${i}] appointmentId: ${msg.appointmentId}, recipientId: ${msg.recipientId}, isRead: ${msg.isRead}, msg: ${msg.message?.substring(0, 20)}`);
+    });
+    
+    // Also check ALL messages for this user regardless of isRead
+    const allMessagesForUser = await ChatMessage.find({
+      recipientId: { $in: recipientIds }
+    }).select('appointmentId recipientId isRead message').limit(10).lean();
+    console.log(`🔍 [DEBUG] Recent messages (any isRead): ${allMessagesForUser.length}`);
+    allMessagesForUser.forEach((msg, i) => {
+      console.log(`  [${i}] apptId: ${msg.appointmentId}, isRead: ${msg.isRead}, msg: ${msg.message?.substring(0, 15)}`);
+    });
+    
+    // Get unread messages grouped by appointmentId
     const unreadByAppointment = {};
     
     const appointments = await ChatMessage.aggregate([
       {
         $match: {
-          recipientId: userId,
+          recipientId: { $in: recipientIds },
           isRead: false
         }
       },
@@ -423,6 +468,8 @@ export const getUnreadByAppointment = async (req, res) => {
         unreadByAppointment[apt._id] = apt.count;
       }
     });
+    
+    console.log(`✅ [getUnreadByAppointment] Final result: ${JSON.stringify(unreadByAppointment)}\n`);
     
     res.json({
       success: true,
@@ -445,13 +492,14 @@ export const deleteChat = async (req, res) => {
   try {
     const userId = req.user.id;
     const { appointmentId } = req.params;
+    const recipientIds = await getRecipientIds(userId);
     
     // Delete all messages for this appointment where user is involved
     const result = await ChatMessage.deleteMany({
       appointmentId,
       $or: [
         { senderId: userId },
-        { recipientId: userId }
+        { recipientId: { $in: recipientIds } }
       ]
     });
     

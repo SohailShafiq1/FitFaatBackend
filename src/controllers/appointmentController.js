@@ -219,17 +219,20 @@ export const getUserAppointments = async (req, res) => {
       });
     }
 
-    // Add lastMessageAt to each appointment
+    // Add lastMessage details to each appointment for chat list preview
     const appointmentsWithLastMessage = await Promise.all(
       (user.appointmentsBooked || []).map(async (apt) => {
         const lastMessage = await ChatMessage.findOne({ appointmentId: apt._id.toString() })
           .sort({ createdAt: -1 })
-          .select('createdAt')
+          .select('createdAt message senderRole senderName')
           .lean();
         
         return {
           ...apt.toObject(),
-          lastMessageAt: lastMessage?.createdAt || null
+          lastMessageAt: lastMessage?.createdAt || null,
+          lastMessageText: lastMessage?.message || null,
+          lastMessageSenderRole: lastMessage?.senderRole || null,
+          lastMessageSenderName: lastMessage?.senderName || null,
         };
       })
     );
@@ -274,7 +277,7 @@ export const getDoctorAppointments = async (req, res) => {
         // Get the most recent message for this appointment
         const lastMessage = await ChatMessage.findOne({ appointmentId: apt._id.toString() })
           .sort({ createdAt: -1 })
-          .select('createdAt')
+          .select('createdAt message senderRole senderName')
           .lean();
         
         return {
@@ -288,7 +291,10 @@ export const getDoctorAppointments = async (req, res) => {
           bookedAt: apt.bookedAt,
           userName: user?.userInfo?.name || 'Unknown',
           userEmail: user?.email || 'N/A',
-          lastMessageAt: lastMessage?.createdAt || null
+          lastMessageAt: lastMessage?.createdAt || null,
+          lastMessageText: lastMessage?.message || null,
+          lastMessageSenderRole: lastMessage?.senderRole || null,
+          lastMessageSenderName: lastMessage?.senderName || null,
         };
       })
     );

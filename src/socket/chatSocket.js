@@ -421,14 +421,14 @@ export const initializeSocketIO = (httpServer) => {
         
         await chatMessage.save();
         
-        console.log(`💾 Message saved to database:`, {
-          id: chatMessage._id,
-          appointmentId: chatMessage.appointmentId,
-          from: chatMessage.senderName,
-          role: chatMessage.senderRole,
-          recipientId: chatMessage.recipientId,
-          isRead: chatMessage.isRead
-        });
+        console.log(`\n💾 [MESSAGE SAVED] Full debug info:`);
+        console.log(`  _id: ${chatMessage._id}`);
+        console.log(`  appointmentId: ${chatMessage.appointmentId}`);
+        console.log(`  senderId: ${chatMessage.senderId} (type: ${typeof chatMessage.senderId})`);
+        console.log(`  senderRole: ${chatMessage.senderRole}`);
+        console.log(`  recipientId: ${chatMessage.recipientId} (type: ${typeof chatMessage.recipientId})`);
+        console.log(`  isRead: ${chatMessage.isRead}`);
+        console.log(`  message: ${chatMessage.message.substring(0, 30)}\n`);
         
         // Get all sockets in the room to verify broadcast
         const socketsInRoom = await io.in(appointmentId).fetchSockets();
@@ -450,34 +450,48 @@ export const initializeSocketIO = (httpServer) => {
         // Also notify the recipient at a per-user level so UI elements outside the chat room
         // (like the bottom tab bar) can react to incoming messages in real-time.
         if (chatMessage.recipientId) {
-          // Compute unread count for recipient to include in payload and avoid extra fetch on client
-          const unreadCount = await ChatMessage.countDocuments({ recipientId: chatMessage.recipientId, isRead: false });
+          // Compute PER-APPOINTMENT unread count for recipient (for chat list screen)
+          const unreadCount = await ChatMessage.countDocuments({
+            appointmentId: chatMessage.appointmentId,
+            recipientId: chatMessage.recipientId,
+            isRead: false
+          });
+          
+          // Compute TOTAL unread count for recipient (for bottom tab bar badge)
+          const totalUnreadCount = await ChatMessage.countDocuments({
+            recipientId: chatMessage.recipientId,
+            isRead: false
+          });
 
-          console.log(`📢 [EMIT TO RECIPIENT] Sending user-new-message to room: user:${chatMessage.recipientId}. unreadCount=${unreadCount}`);
+          console.log(`📢 [EMIT TO RECIPIENT] Sending user-new-message to room: user:${chatMessage.recipientId}. appointmentId=${chatMessage.appointmentId}, unreadCount=${unreadCount}, totalUnread=${totalUnreadCount}`);
           
           io.to(`user:${chatMessage.recipientId}`).emit('user-new-message', {
             appointmentId: chatMessage.appointmentId,
             messageId: chatMessage._id,
             senderName: chatMessage.senderName,
             senderId: chatMessage.senderId,
+            senderRole: chatMessage.senderRole,
+            messageText: chatMessage.message,
             createdAt: chatMessage.createdAt,
-            unreadCount
+            unreadCount,        // per-appointment for chat list
+            totalUnreadCount    // total for bottom tab bar
           });
-          console.log(`✅ Notified user:${chatMessage.recipientId} about new message. unreadCount=${unreadCount}`);
+          console.log(`✅ Notified user:${chatMessage.recipientId} about new message. unreadCount=${unreadCount}, totalUnread=${totalUnreadCount}`);
 
-          // Also notify the sender's personal room so sender's chat list gets updated immediately
+          // Also notify the sender's personal room so sender's chat list gets the new message preview
           try {
-            const senderUnreadCount = await ChatMessage.countDocuments({ recipientId: chatMessage.senderId, isRead: false });
-            io.to(`user:${chatMessage.senderId}`).emit('user-new-message', {
+            const senderRoomId = socket.doctorId ? socket.doctorId.toString() : chatMessage.senderId.toString();
+            io.to(`user:${senderRoomId}`).emit('user-new-message', {
               appointmentId: chatMessage.appointmentId,
               messageId: chatMessage._id,
               senderName: chatMessage.senderName,
               senderId: chatMessage.senderId,
+              senderRole: chatMessage.senderRole,
+              messageText: chatMessage.message,
               createdAt: chatMessage.createdAt,
-              unreadCount: senderUnreadCount,
               isSender: true
             });
-            console.log(`✅ Notified sender user:${chatMessage.senderId} about sent message (local update). unreadCount=${senderUnreadCount}`);
+            console.log(`✅ Notified sender room user:${senderRoomId} about sent message (preview only, no unreadCount).`);
           } catch (e) {
             console.warn('Failed to notify sender personal room:', e);
           }
@@ -560,7 +574,24 @@ export const initializeSocketIO = (httpServer) => {
      */
     socket.on('mark-all-read', async ({ appointmentId }) => {
       try {
-        if (socket.appointmentId !== appointmentId) return;
+        console.log(`\n📖 [MARK-ALL-READ] Called by ${socket.userRole} (userId: ${socket.userId}) for appointment: ${appointmentId}`);
+        console.log(`  socket.appointmentId: ${socket.appointmentId}`);
+        
+        if (socket.appointmentId !== appointmentId) {
+          console.log(`  ⚠️ Skipping - socket not in this appointment room`);
+          return;
+        }
+        
+        // First, show what messages WOULD be updated
+        const messagesToUpdate = await ChatMessage.find({
+          appointmentId,
+          senderId: { $ne: socket.userId },
+          status: { $ne: 'read' }
+        }).select('_id senderId senderRole isRead message').lean();
+        console.log(`  📝 Messages that will be marked as read: ${messagesToUpdate.length}`);
+        messagesToUpdate.forEach((m, i) => {
+          console.log(`    [${i}] senderId: ${m.senderId}, senderRole: ${m.senderRole}, isRead: ${m.isRead}, msg: ${m.message?.substring(0, 20)}`);
+        });
         
         // Find all unread messages sent by the other user
         const result = await ChatMessage.updateMany(
@@ -576,8 +607,19 @@ export const initializeSocketIO = (httpServer) => {
           }
         );
         
-        // Notify all users in the room
+        console.log(`  ✅ Marked ${result.modifiedCount} messages as read\n`);
+        
+        // Notify all users in the appointment room
         io.to(appointmentId).emit('messages-read', {
+          appointmentId,
+          readBy: socket.userRole
+        });
+
+        // Also notify the current user's personal room so chat list screens
+        // and the bottom tab bar badge update in real-time
+        // For doctors, use socket.doctorId (Doctor._id) since that's what they join
+        const personalRoomId = socket.doctorId ? socket.doctorId.toString() : socket.userId;
+        io.to(`user:${personalRoomId}`).emit('messages-read', {
           appointmentId,
           readBy: socket.userRole
         });
