@@ -124,3 +124,179 @@ export const sendNewsNotification = async (newsTitle, newsDescription) => {
     throw error;
   }
 };
+
+/**
+ * Send push notification to a specific user (for chat messages)
+ */
+export const sendChatNotification = async (recipientUserId, senderName, messagePreview, appointmentId) => {
+  try {
+    console.log(`\n💬 Sending chat notification to user: ${recipientUserId}`);
+    
+    // Get the push token for this user
+    const pushToken = await PushToken.findOne({ userId: recipientUserId, isActive: true });
+    
+    if (!pushToken) {
+      console.log(`⚠️ No active push token found for user: ${recipientUserId}`);
+      return { sent: false, reason: 'No push token' };
+    }
+
+    const token = pushToken.expoPushToken;
+    
+    if (!Expo.isExpoPushToken(token)) {
+      console.log(`❌ Invalid push token for user: ${recipientUserId}`);
+      return { sent: false, reason: 'Invalid token' };
+    }
+
+    // Truncate message preview
+    const truncatedMessage = messagePreview.length > 50 
+      ? messagePreview.substring(0, 47) + '...' 
+      : messagePreview;
+
+    const message = {
+      to: token,
+      sound: 'default',
+      title: `💬 ${senderName}`,
+      body: truncatedMessage,
+      data: {
+        type: 'chat',
+        appointmentId: appointmentId,
+        senderName: senderName,
+      },
+      badge: 1,
+      priority: 'high',
+      channelId: 'chat',
+    };
+
+    try {
+      const [ticket] = await expo.sendPushNotificationsAsync([message]);
+      
+      if (ticket.status === 'ok') {
+        console.log(`✅ Chat notification sent to user: ${recipientUserId}`);
+        return { sent: true, ticketId: ticket.id };
+      } else {
+        console.error(`❌ Chat notification failed: ${ticket.message}`);
+        return { sent: false, reason: ticket.message };
+      }
+    } catch (error) {
+      console.error(`❌ Error sending chat notification:`, error.message);
+      return { sent: false, reason: error.message };
+    }
+  } catch (error) {
+    console.error('❌ Error in sendChatNotification:', error);
+    return { sent: false, reason: error.message };
+  }
+};
+
+/**
+ * Send appointment reminder notification
+ */
+export const sendAppointmentReminder = async (userId, doctorName, appointmentTime, appointmentId) => {
+  try {
+    console.log(`\n📅 Sending appointment reminder to user: ${userId}`);
+    
+    // Get the push token for this user
+    const pushToken = await PushToken.findOne({ userId: userId, isActive: true });
+    
+    if (!pushToken) {
+      console.log(`⚠️ No active push token found for user: ${userId}`);
+      return { sent: false, reason: 'No push token' };
+    }
+
+    const token = pushToken.expoPushToken;
+    
+    if (!Expo.isExpoPushToken(token)) {
+      console.log(`❌ Invalid push token for user: ${userId}`);
+      return { sent: false, reason: 'Invalid token' };
+    }
+
+    const message = {
+      to: token,
+      sound: 'default',
+      title: '📅 Appointment Reminder',
+      body: `Your appointment with ${doctorName} is in 15 minutes`,
+      data: {
+        type: 'appointment',
+        appointmentId: appointmentId,
+        doctorName: doctorName,
+        appointmentTime: appointmentTime,
+      },
+      badge: 1,
+      priority: 'high',
+      channelId: 'appointments',
+    };
+
+    try {
+      const [ticket] = await expo.sendPushNotificationsAsync([message]);
+      
+      if (ticket.status === 'ok') {
+        console.log(`✅ Appointment reminder sent to user: ${userId}`);
+        return { sent: true, ticketId: ticket.id };
+      } else {
+        console.error(`❌ Appointment reminder failed: ${ticket.message}`);
+        return { sent: false, reason: ticket.message };
+      }
+    } catch (error) {
+      console.error(`❌ Error sending appointment reminder:`, error.message);
+      return { sent: false, reason: error.message };
+    }
+  } catch (error) {
+    console.error('❌ Error in sendAppointmentReminder:', error);
+    return { sent: false, reason: error.message };
+  }
+};
+
+/**
+ * Send notification to doctor when patient books appointment
+ */
+export const sendNewAppointmentNotification = async (doctorId, patientName, appointmentDate, appointmentTime) => {
+  try {
+    console.log(`\n🗓️ Sending new appointment notification to doctor: ${doctorId}`);
+    
+    // Get the push token for this doctor
+    const pushToken = await PushToken.findOne({ userId: doctorId, isActive: true });
+    
+    if (!pushToken) {
+      console.log(`⚠️ No active push token found for doctor: ${doctorId}`);
+      return { sent: false, reason: 'No push token' };
+    }
+
+    const token = pushToken.expoPushToken;
+    
+    if (!Expo.isExpoPushToken(token)) {
+      console.log(`❌ Invalid push token for doctor: ${doctorId}`);
+      return { sent: false, reason: 'Invalid token' };
+    }
+
+    const message = {
+      to: token,
+      sound: 'default',
+      title: '📋 New Appointment Booking',
+      body: `${patientName} booked an appointment for ${appointmentDate} at ${appointmentTime}`,
+      data: {
+        type: 'appointment',
+        patientName: patientName,
+      },
+      badge: 1,
+      priority: 'high',
+      channelId: 'appointments',
+    };
+
+    try {
+      const [ticket] = await expo.sendPushNotificationsAsync([message]);
+      
+      if (ticket.status === 'ok') {
+        console.log(`✅ New appointment notification sent to doctor: ${doctorId}`);
+        return { sent: true, ticketId: ticket.id };
+      } else {
+        console.error(`❌ New appointment notification failed: ${ticket.message}`);
+        return { sent: false, reason: ticket.message };
+      }
+    } catch (error) {
+      console.error(`❌ Error sending new appointment notification:`, error.message);
+      return { sent: false, reason: error.message };
+    }
+  } catch (error) {
+    console.error('❌ Error in sendNewAppointmentNotification:', error);
+    return { sent: false, reason: error.message };
+  }
+};

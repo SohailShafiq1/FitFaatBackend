@@ -139,8 +139,12 @@ export const addMeal = async (req, res) => {
     const { dayId } = req.params;
     const { foodName, quantity, unit, calories, protein, carbs, fats, notes } = req.body;
 
+    console.log('[addMeal] Request received - dayId:', dayId);
+    console.log('[addMeal] Request body:', { foodName, quantity, unit, calories });
+
     // Validate input
     if (!foodName || quantity === undefined || !unit || calories === undefined) {
+      console.log('[addMeal] Missing required fields');
       return res.status(400).json({
         success: false,
         message: 'Missing required fields: foodName, quantity, unit, calories'
@@ -148,10 +152,28 @@ export const addMeal = async (req, res) => {
     }
 
     const dailyLog = await DailyLog.findById(dayId);
+    console.log('[addMeal] Daily log found:', dailyLog ? 'Yes' : 'No');
+    
     if (!dailyLog) {
+      console.log('[addMeal] Daily log not found for dayId:', dayId);
       return res.status(404).json({
         success: false,
         message: 'Daily log not found'
+      });
+    }
+
+    // Check if this daily log belongs to an active weekly tracking
+    const weeklyTracking = await WeeklyTracking.findOne({
+      dailyLogs: dayId,
+      status: 'active'
+    });
+
+    if (!weeklyTracking) {
+      console.log('[addMeal] Daily log does not belong to an active weekly cycle');
+      return res.status(410).json({
+        success: false,
+        message: 'This day belongs to an old/completed cycle. Please refresh your app to get the current cycle.',
+        code: 'CYCLE_EXPIRED'
       });
     }
 
@@ -322,6 +344,21 @@ export const addWater = async (req, res) => {
       return res.status(404).json({
         success: false,
         message: 'Daily log not found'
+      });
+    }
+
+    // Check if this daily log belongs to an active weekly tracking
+    const weeklyTracking = await WeeklyTracking.findOne({
+      dailyLogs: dayId,
+      status: 'active'
+    });
+
+    if (!weeklyTracking) {
+      console.log('[addWater] Daily log does not belong to an active weekly cycle');
+      return res.status(410).json({
+        success: false,
+        message: 'This day belongs to an old/completed cycle. Please refresh your app to get the current cycle.',
+        code: 'CYCLE_EXPIRED'
       });
     }
 
@@ -717,6 +754,12 @@ const createNewWeeklyPlanInternal = async (userId, baseTargetCalories, baseTarge
 
     const savedWeekly = await weeklyTracking.save();
     
+    // IMPORTANT: Update the User's currentWeeklyTrackingId so future logins get the correct cycle
+    await User.findByIdAndUpdate(userId, {
+      currentWeeklyTrackingId: savedWeekly._id
+    });
+    console.log('[createNewWeeklyPlanInternal] Updated User currentWeeklyTrackingId to:', savedWeekly._id);
+    
     return {
       weeklyTrackingId: savedWeekly._id,
       dailyLogs: dailyLogs,
@@ -852,6 +895,14 @@ export const checkAndCreateCycle = async (req, res) => {
     if (needsNewCycle) {
       console.log(`[checkAndCreateCycle] Creating new cycle. Reason: ${reason}`);
 
+      // Mark the old weekly tracking as completed if it exists
+      if (weeklyTracking) {
+        await WeeklyTracking.findByIdAndUpdate(weeklyTrackingId, {
+          status: 'completed'
+        });
+        console.log('[checkAndCreateCycle] Marked old cycle as completed:', weeklyTrackingId);
+      }
+
       // Get calorie and hydration targets from user profile if not provided
       let targetCalories = baseTargetCalories;
       let targetHydration = baseTargetHydration;
@@ -878,6 +929,10 @@ export const checkAndCreateCycle = async (req, res) => {
       if (newWeeklyPlan) {
         // Fetch the newly created weekly tracking with populated daily logs
         const newWeeklyTracking = await WeeklyTracking.findById(newWeeklyPlan.weeklyTrackingId).populate('dailyLogs');
+
+        console.log('[checkAndCreateCycle] New weekly tracking created with', newWeeklyTracking.dailyLogs.length, 'days');
+        console.log('[checkAndCreateCycle] First day _id:', newWeeklyTracking.dailyLogs[0]?._id);
+        console.log('[checkAndCreateCycle] First day date:', newWeeklyTracking.dailyLogs[0]?.date);
 
         return res.status(200).json({
           success: true,

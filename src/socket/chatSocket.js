@@ -3,6 +3,7 @@ import { Server } from 'socket.io';
 import ChatMessage from '../models/ChatMessage.js';
 import Doctor from '../models/Doctor.js';
 import User from '../models/User.js';
+import { sendChatNotification } from '../services/notificationService.js';
 
 /**
  * Helper function to check if chat is allowed based on appointment time
@@ -502,6 +503,22 @@ export const initializeSocketIO = (httpServer) => {
             totalUnreadCount    // total for bottom tab bar
           });
           console.log(`✅ Notified user:${chatMessage.recipientId} about new message. unreadCount=${unreadCount}, totalUnread=${totalUnreadCount}`);
+
+          // Send push notification to recipient if they're not in the chat room
+          // Check if recipient has any sockets in the target room
+          if (socketsInRoom.length === 0) {
+            // Recipient is not online in the chat room, send push notification
+            try {
+              await sendChatNotification(
+                recipientRoomId,
+                chatMessage.senderName,
+                chatMessage.message,
+                chatMessage.appointmentId
+              );
+            } catch (pushError) {
+              console.warn('Failed to send push notification:', pushError.message);
+            }
+          }
 
           // Also notify the sender's personal room so sender's chat list gets the new message preview
           try {
