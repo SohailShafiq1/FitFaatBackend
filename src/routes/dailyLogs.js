@@ -2,6 +2,7 @@ import express from 'express';
 import {
   addMeal,
   addWater,
+  checkAndCreateCycle,
   completeDay,
   createWeeklyPlan,
   getDailyLog,
@@ -13,6 +14,9 @@ import {
 } from '../controllers/dailyLogController.js';
 
 const router = express.Router();
+
+// Check and create new cycle if needed (should be before other routes)
+router.post('/check-cycle', checkAndCreateCycle);
 
 // Create a new weekly plan
 router.post('/weekly-plan', createWeeklyPlan);

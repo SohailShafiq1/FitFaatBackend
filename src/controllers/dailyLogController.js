@@ -779,3 +779,177 @@ export const saveCompletedWeekToUser = async (weeklyTrackingId, userId) => {
     return false;
   }
 };
+
+// Check and create new cycle if needed (handles expired/completed cycles)
+export const checkAndCreateCycle = async (req, res) => {
+  try {
+    const { userId, weeklyTrackingId, baseTargetCalories, baseTargetHydration } = req.body;
+
+    console.log('[checkAndCreateCycle] Request:', { userId, weeklyTrackingId, baseTargetCalories, baseTargetHydration });
+
+    if (!userId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Missing required field: userId'
+      });
+    }
+
+    // Get the current weekly tracking
+    let weeklyTracking = null;
+    if (weeklyTrackingId) {
+      weeklyTracking = await WeeklyTracking.findById(weeklyTrackingId).populate('dailyLogs');
+    }
+
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const todayStr = today.toISOString().split('T')[0];
+
+    // Check if we need a new cycle
+    let needsNewCycle = false;
+    let reason = '';
+
+    if (!weeklyTracking) {
+      needsNewCycle = true;
+      reason = 'No existing weekly tracking found';
+    } else {
+      // Check if all days are finished
+      const allDaysFinished = weeklyTracking.dailyLogs.every(day => day.status === 'finished');
+      
+      // Check if the week has expired (weekEndDate is in the past)
+      const weekEndDate = new Date(weeklyTracking.weekEndDate);
+      weekEndDate.setHours(23, 59, 59, 999);
+      const weekExpired = today > weekEndDate;
+      
+      // Check if 3+ days have passed since the last active day
+      const activeDays = weeklyTracking.dailyLogs.filter(day => 
+        day.status === 'active' || day.status === 'finished'
+      );
+      
+      if (allDaysFinished) {
+        needsNewCycle = true;
+        reason = 'All 7 days completed';
+        // Save current week to user profile before creating new cycle
+        await saveCompletedWeekToUser(weeklyTrackingId, userId);
+      } else if (weekExpired) {
+        needsNewCycle = true;
+        reason = 'Week has expired';
+        // Save current week to user profile
+        await saveCompletedWeekToUser(weeklyTrackingId, userId);
+      } else {
+        // Check if current date doesn't match any day in the cycle
+        // This handles the "3 days gap" scenario
+        const dayDates = weeklyTracking.dailyLogs.map(d => d.date);
+        const todayInCycle = dayDates.includes(todayStr);
+        
+        if (!todayInCycle && today > new Date(weeklyTracking.weekEndDate)) {
+          needsNewCycle = true;
+          reason = 'Today is past the current cycle dates';
+          await saveCompletedWeekToUser(weeklyTrackingId, userId);
+        }
+      }
+    }
+
+    if (needsNewCycle) {
+      console.log(`[checkAndCreateCycle] Creating new cycle. Reason: ${reason}`);
+
+      // Get calorie and hydration targets from user profile if not provided
+      let targetCalories = baseTargetCalories;
+      let targetHydration = baseTargetHydration;
+
+      if (!targetCalories || !targetHydration) {
+        const user = await User.findById(userId);
+        if (user && user.userInfo) {
+          targetCalories = targetCalories || user.userInfo.goalCalories || 2000;
+          targetHydration = targetHydration || user.userInfo.hydrationGoal || 2.5;
+        } else {
+          targetCalories = targetCalories || 2000;
+          targetHydration = targetHydration || 2.5;
+        }
+      }
+
+      // Create new weekly plan starting from today
+      const newWeeklyPlan = await createNewWeeklyPlanInternal(
+        userId,
+        targetCalories,
+        targetHydration,
+        today
+      );
+
+      if (newWeeklyPlan) {
+        // Fetch the newly created weekly tracking with populated daily logs
+        const newWeeklyTracking = await WeeklyTracking.findById(newWeeklyPlan.weeklyTrackingId).populate('dailyLogs');
+
+        return res.status(200).json({
+          success: true,
+          message: `New cycle created: ${reason}`,
+          data: newWeeklyTracking,
+          newCycleCreated: true,
+          newWeeklyTrackingId: newWeeklyPlan.weeklyTrackingId
+        });
+      } else {
+        return res.status(500).json({
+          success: false,
+          message: 'Failed to create new weekly cycle'
+        });
+      }
+    }
+
+    // No new cycle needed, return current weekly tracking
+    // But first, let's make sure the correct day is active based on today's date
+    const updatedTracking = await syncDayStatuses(weeklyTracking, todayStr);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Current cycle is valid',
+      data: updatedTracking,
+      newCycleCreated: false
+    });
+
+  } catch (error) {
+    console.error('[checkAndCreateCycle] Error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error checking/creating cycle',
+      error: error.message
+    });
+  }
+};
+
+// Helper function to sync day statuses based on real-time date
+const syncDayStatuses = async (weeklyTracking, todayStr) => {
+  try {
+    let updated = false;
+    
+    for (const dailyLog of weeklyTracking.dailyLogs) {
+      const dayDate = dailyLog.date;
+      
+      // If this day's date is today and it's locked, unlock it
+      if (dayDate === todayStr && dailyLog.status === 'locked') {
+        dailyLog.status = 'active';
+        dailyLog.lock = false;
+        await dailyLog.save();
+        updated = true;
+        console.log(`[syncDayStatuses] Unlocked day ${dailyLog.dayNumber} for today (${todayStr})`);
+      }
+      
+      // If this day's date is in the past and not finished, mark as finished
+      if (dayDate < todayStr && dailyLog.status !== 'finished') {
+        dailyLog.status = 'finished';
+        dailyLog.isCompleted = true;
+        await dailyLog.save();
+        updated = true;
+        console.log(`[syncDayStatuses] Marked past day ${dailyLog.dayNumber} (${dayDate}) as finished`);
+      }
+    }
+
+    if (updated) {
+      // Re-fetch with populated data
+      return await WeeklyTracking.findById(weeklyTracking._id).populate('dailyLogs');
+    }
+    
+    return weeklyTracking;
+  } catch (error) {
+    console.error('[syncDayStatuses] Error:', error);
+    return weeklyTracking;
+  }
+};
