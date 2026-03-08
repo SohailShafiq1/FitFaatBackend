@@ -103,7 +103,11 @@ export const initializeSocketIO = (httpServer) => {
   });
 
   io.on('connection', async (socket) => {
-    console.log(`\n🔌 Socket connected - Socket ID: ${socket.id}, User ID: ${socket.userId}`);
+    console.log(`\n════════════════════════════════════════════════════════`);
+    console.log(`🔌 Socket CONNECTED`);
+    console.log(`   Socket ID: ${socket.id}`);
+    console.log(`   User ID (from JWT): ${socket.userId}`);
+    console.log(`════════════════════════════════════════════════════════`);
 
     // Add socket to a per-user room so we can notify users globally about new messages
     try {
@@ -115,14 +119,19 @@ export const initializeSocketIO = (httpServer) => {
       if (doctor) {
         actualUserId = doctor._id.toString();
         userType = 'Doctor';
-        console.log(`  👨‍⚕️ Doctor account detected. Doctor._id: ${actualUserId}, User.id: ${socket.userId}`);
+        console.log(`   👨‍⚕️ Doctor account detected`);
+        console.log(`      Doctor._id: ${actualUserId}`);
+        console.log(`      User._id: ${socket.userId}`);
         socket.doctorId = doctor._id;
       } else {
-        console.log(`  👤 Regular user account. User._id: ${actualUserId}`);
+        console.log(`   👤 Regular user (patient) account`);
+        console.log(`      User._id: ${actualUserId}`);
       }
       
-      socket.join(`user:${actualUserId}`);
-      console.log(`  ✅ Socket ${socket.id} joined personal room: user:${actualUserId} (${userType})\n`);
+      const roomName = `user:${actualUserId}`;
+      socket.join(roomName);
+      console.log(`   ✅ Joined personal room: ${roomName}`);
+      console.log(`════════════════════════════════════════════════════════\n`);
     } catch (err) {
       console.warn('Failed to join user room for socket:', err);
     }
@@ -450,6 +459,9 @@ export const initializeSocketIO = (httpServer) => {
         // Also notify the recipient at a per-user level so UI elements outside the chat room
         // (like the bottom tab bar) can react to incoming messages in real-time.
         if (chatMessage.recipientId) {
+          // CRITICAL: Convert ObjectId to string for room matching
+          const recipientRoomId = chatMessage.recipientId.toString();
+          
           // Compute PER-APPOINTMENT unread count for recipient (for chat list screen)
           const unreadCount = await ChatMessage.countDocuments({
             appointmentId: chatMessage.appointmentId,
@@ -463,9 +475,22 @@ export const initializeSocketIO = (httpServer) => {
             isRead: false
           });
 
-          console.log(`📢 [EMIT TO RECIPIENT] Sending user-new-message to room: user:${chatMessage.recipientId}. appointmentId=${chatMessage.appointmentId}, unreadCount=${unreadCount}, totalUnread=${totalUnreadCount}`);
+          // Debug: Check if any sockets are in the target room
+          const targetRoom = `user:${recipientRoomId}`;
+          const socketsInRoom = await io.in(targetRoom).fetchSockets();
+          console.log(`\n════════════════════════════════════════════════════════`);
+          console.log(`📢 EMITTING user-new-message EVENT`);
+          console.log(`   Target room: ${targetRoom}`);
+          console.log(`   Sockets in room: ${socketsInRoom.length}`);
+          socketsInRoom.forEach((s, i) => {
+            console.log(`     [${i}] Socket ID: ${s.id}`);
+          });
+          console.log(`   appointmentId: ${chatMessage.appointmentId}`);
+          console.log(`   unreadCount: ${unreadCount}`);
+          console.log(`   totalUnread: ${totalUnreadCount}`);
+          console.log(`════════════════════════════════════════════════════════\n`);
           
-          io.to(`user:${chatMessage.recipientId}`).emit('user-new-message', {
+          io.to(targetRoom).emit('user-new-message', {
             appointmentId: chatMessage.appointmentId,
             messageId: chatMessage._id,
             senderName: chatMessage.senderName,
