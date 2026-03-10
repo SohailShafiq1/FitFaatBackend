@@ -13,6 +13,7 @@ import appointmentRoutes from './routes/appointments.js';
 import authRoutes from './routes/auth.js';
 import chatRoutes from './routes/chat.js';
 import chatbotRoutes from './routes/chatbot.js';
+import customRecipesRoutes from './routes/customRecipes.js';
 import dailyLogsRoutes from './routes/dailyLogs.js';
 import dietPlanRoutes from './routes/dietPlan.js';
 import doctorDietPlanRoutes from './routes/doctorDietPlan.js';
@@ -57,6 +58,7 @@ app.use('/api/admin/news', newsRoutes);
 app.use('/api/push-token', pushTokenRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/chatbot', chatbotRoutes); // AI Chatbot routes
+app.use('/api/custom-recipes', customRecipesRoutes); // Custom Recipes routes
 app.use('/api/payment', paymentRoutes); // Payment & Premium routes
 app.use('/api/video', videoRoutes); // Twilio Video routes
 
