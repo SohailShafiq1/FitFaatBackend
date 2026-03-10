@@ -30,20 +30,13 @@ export const submitDoctorRegistration = async (req, res) => {
       firstName,
       lastName,
       phoneNumber,
-      age,
       gender,
       bio,
-      licenseNumber,
-      licenseAuthority,
-      registrationYear,
       yearsOfExperience,
       specialization,
       qualifications,
       university,
       domain,
-      jobType,
-      clinicName,
-      clinicAddress,
       consultationFee,
       availableDays,
       availableHours,
@@ -54,8 +47,7 @@ export const submitDoctorRegistration = async (req, res) => {
     // Validate required fields
     const requiredFields = [
       'firstName', 'lastName', 'phoneNumber', 'gender',
-      'licenseNumber', 'licenseAuthority', 'registrationYear', 'yearsOfExperience',
-      'specialization', 'qualifications', 'university', 'domain', 'jobType', 'consultationMode'
+      'yearsOfExperience', 'specialization', 'qualifications', 'university', 'domain', 'consultationMode'
     ];
 
     const missingFields = requiredFields.filter(field => !req.body[field]);
@@ -82,14 +74,10 @@ export const submitDoctorRegistration = async (req, res) => {
         lastName,
         email: user.email,
         phoneNumber,
-        ...(age && { age }),
         gender,
         bio
       },
       professionalInfo: {
-        licenseNumber,
-        licenseAuthority,
-        registrationYear,
         yearsOfExperience,
         specialization,
         qualifications,
@@ -97,9 +85,6 @@ export const submitDoctorRegistration = async (req, res) => {
         domain
       },
       jobInfo: {
-        jobType,
-        clinicName: clinicName || null,
-        clinicAddress: clinicAddress || null,
         consultationFee: consultationFee || 0,
         availableDays: availableDays || [],
         availableHours: availableHours || {},
@@ -181,7 +166,7 @@ export const getAllDoctors = async (req, res) => {
     }
 
     const doctors = await Doctor.find(query)
-      .select('-verificationDocuments -adminNotes')
+      .select('-adminNotes')
       .limit(limit * 1)
       .skip((page - 1) * limit)
       .sort({ submittedAt: -1 });
@@ -269,7 +254,7 @@ export const getDoctorProfile = async (req, res) => {
     const { id } = req.params;
 
     const doctor = await Doctor.findById(id)
-      .select('-verificationDocuments -adminNotes');
+      .select('-adminNotes');
 
     if (!doctor) {
       return res.status(404).json({

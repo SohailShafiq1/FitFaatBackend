@@ -25,14 +25,6 @@ const doctorSchema = new mongoose.Schema({
       type: String,
       required: [true, 'Phone number is required']
     },
-    dateOfBirth: {
-      type: Date
-    },
-    age: {
-      type: Number,
-      min: 18,
-      max: 80
-    },
     gender: {
       type: String,
       enum: ['male', 'female', 'other'],
@@ -49,19 +41,6 @@ const doctorSchema = new mongoose.Schema({
   },
 
   professionalInfo: {
-    licenseNumber: {
-      type: String,
-      required: [true, 'Medical license number is required'],
-      unique: true
-    },
-    licenseAuthority: {
-      type: String,
-      required: [true, 'License authority is required']
-    },
-    registrationYear: {
-      type: Number,
-      required: [true, 'Registration year is required']
-    },
     yearsOfExperience: {
       type: Number,
       required: [true, 'Years of experience is required'],
@@ -71,20 +50,11 @@ const doctorSchema = new mongoose.Schema({
     specialization: {
       type: String,
       enum: [
-        'General Practice',
-        'Cardiology',
-        'Dermatology',
-        'Orthopedics',
-        'Neurology',
-        'Psychiatry',
-        'Pediatrics',
-        'Gynecology',
-        'Surgery',
-        'Dentistry',
-        'Physiotherapy',
         'Nutrition',
-        'Fitness Coaching',
-        'Other'
+        'Weight Loss',
+        'Weight Gain',
+        'Muscle Gain',
+        'Fitness Coaching'
       ],
       required: [true, 'Specialization is required']
     },
@@ -98,25 +68,12 @@ const doctorSchema = new mongoose.Schema({
     },
     domain: {
       type: String,
-      enum: ['Medical', 'Fitness', 'Nutrition', 'Mental Health', 'Dental', 'Physiotherapy', 'Other'],
+      enum: ['Nutrition', 'Fitness'],
       required: [true, 'Domain is required']
     }
   },
 
   jobInfo: {
-    jobType: {
-      type: String,
-      enum: ['Full-time', 'Part-time', 'Contract', 'Freelance'],
-      required: [true, 'Job type is required']
-    },
-    clinicName: {
-      type: String,
-      default: null
-    },
-    clinicAddress: {
-      type: String,
-      default: null
-    },
     consultationFee: {
       type: Number,
       min: 0,
@@ -141,21 +98,6 @@ const doctorSchema = new mongoose.Schema({
   languages: {
     type: [String],
     default: ['English']
-  },
-
-  verificationDocuments: {
-    licenseDocument: {
-      url: String,
-      uploadedAt: Date
-    },
-    degreeDocument: {
-      url: String,
-      uploadedAt: Date
-    },
-    registrationDocument: {
-      url: String,
-      uploadedAt: Date
-    }
   },
 
   status: {

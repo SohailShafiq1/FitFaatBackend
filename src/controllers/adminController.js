@@ -173,8 +173,7 @@ export const getAllDoctors = async (req, res) => {
         $or: [
           { 'personalInfo.email': { $regex: search, $options: 'i' } },
           { 'personalInfo.firstName': { $regex: search, $options: 'i' } },
-          { 'personalInfo.lastName': { $regex: search, $options: 'i' } },
-          { 'professionalInfo.licenseNumber': { $regex: search, $options: 'i' } }
+          { 'personalInfo.lastName': { $regex: search, $options: 'i' } }
         ]
       };
     }
@@ -254,7 +253,6 @@ export const getDoctorDetails = async (req, res) => {
         professionalInfo: doctor.professionalInfo,
         jobInfo: doctor.jobInfo,
         languages: doctor.languages,
-        verificationDocuments: doctor.verificationDocuments,
         status: doctor.status,
         isVerified: doctor.isVerified,
         isActive: doctor.isActive,

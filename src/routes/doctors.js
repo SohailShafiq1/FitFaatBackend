@@ -22,17 +22,12 @@ router.post(
     body('firstName').trim().notEmpty().withMessage('First name is required'),
     body('lastName').trim().notEmpty().withMessage('Last name is required'),
     body('phoneNumber').trim().notEmpty().withMessage('Phone number is required'),
-    body('age').optional().isInt({ min: 18, max: 80 }).withMessage('Age must be between 18 and 80'),
     body('gender').isIn(['male', 'female', 'other']).withMessage('Valid gender is required'),
-    body('licenseNumber').trim().notEmpty().withMessage('License number is required'),
-    body('licenseAuthority').trim().notEmpty().withMessage('License authority is required'),
-    body('registrationYear').isInt({ min: 1900, max: new Date().getFullYear() }).withMessage('Valid registration year required'),
     body('yearsOfExperience').isInt({ min: 0, max: 70 }).withMessage('Valid years of experience required'),
     body('specialization').notEmpty().withMessage('Specialization is required'),
     body('qualifications').trim().notEmpty().withMessage('Qualifications are required'),
     body('university').trim().notEmpty().withMessage('University is required'),
     body('domain').notEmpty().withMessage('Domain is required'),
-    body('jobType').isIn(['Full-time', 'Part-time', 'Contract', 'Freelance']).withMessage('Valid job type required'),
     body('consultationMode').isArray({ min: 1 }).withMessage('At least one consultation mode is required')
   ],
   async (req, res) => {
