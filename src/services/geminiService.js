@@ -816,6 +816,7 @@ export async function processAIChat(userMessage, sessionId = 'default', conversa
           }
         }
       }
+      
     }
     
     else if (intent === 'general_health' || intent === 'other') {

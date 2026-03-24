@@ -22,6 +22,7 @@ import foodRoutes from './routes/food.js';
 import newsRoutes from './routes/news.js';
 import paymentRoutes from './routes/payment.js';
 import pushTokenRoutes from './routes/pushToken.js';
+import streakRoutes from './routes/streak.js';
 import userRoutes from './routes/user.js';
 import videoRoutes from './routes/video.js';
 import { initializeSocketIO } from './socket/chatSocket.js';
@@ -56,6 +57,7 @@ app.use('/api', foodRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/admin/news', newsRoutes);
 app.use('/api/push-token', pushTokenRoutes);
+app.use('/api/streak', streakRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/chatbot', chatbotRoutes); // AI Chatbot routes
 app.use('/api/custom-recipes', customRecipesRoutes); // Custom Recipes routes

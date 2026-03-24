@@ -1,6 +1,7 @@
 import DailyLog from '../models/DailyLog.js';
 import User from '../models/User.js';
 import WeeklyTracking from '../models/WeeklyTracking.js';
+import { updateUserStreak, getStreakMessage } from '../utils/streakHelper.js';
 
 // Helper function to adjust calories by level
 // Level 1: -20%, Level 2: -10%, Level 3: 0%, Level 4: +10%, Level 5: +20%
@@ -239,15 +240,29 @@ export const addMeal = async (req, res) => {
             .slice(0, 20);
         }
 
+        // UPDATE STREAK LOGIC
+        const currentDate = new Date();
+        await updateUserStreak(user, currentDate);
+
         await user.save();
-        console.log(`[addMeal] Updated nutrition history for user ${dailyLog.userId}`);
+        console.log(`[addMeal] Updated nutrition history and streak for user ${dailyLog.userId}`);
       }
     }
+
+    // Fetch updated user for streak info in response
+    const updatedUser = await User.findById(dailyLog.userId);
+    const streakMessage = getStreakMessage(updatedUser?.streakData?.streakCount || 0);
 
     res.status(200).json({
       success: true,
       message: 'Meal added successfully',
-      data: dailyLog
+      data: dailyLog,
+      streak: {
+        count: updatedUser?.streakData?.streakCount || 0,
+        longest: updatedUser?.streakData?.longestStreak || 0,
+        lastEntryDate: updatedUser?.streakData?.lastEntryDate || null,
+        message: streakMessage
+      }
     });
   } catch (error) {
     console.error('Error adding meal:', error);

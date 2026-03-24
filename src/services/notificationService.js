@@ -300,3 +300,76 @@ export const sendNewAppointmentNotification = async (doctorId, patientName, appo
     return { sent: false, reason: error.message };
   }
 };
+
+/**
+ * Send daily streak reminder notification
+ * Reminds user to log their food intake to maintain their streak
+ */
+export const sendStreakReminder = async (userId, currentStreak) => {
+  try {
+    console.log(`\n🔥 Sending streak reminder to user: ${userId}`);
+    
+    // Get the push token for this user
+    const pushToken = await PushToken.findOne({ userId: userId, isActive: true });
+    
+    if (!pushToken) {
+      console.log(`⚠️ No active push token found for user: ${userId}`);
+      return { sent: false, reason: 'No push token' };
+    }
+
+    const token = pushToken.expoPushToken;
+    
+    if (!Expo.isExpoPushToken(token)) {
+      console.log(`❌ Invalid push token for user: ${userId}`);
+      return { sent: false, reason: 'Invalid token' };
+    }
+
+    // Customize message based on streak count
+    let title, body;
+    if (currentStreak === 0) {
+      title = '🔥 Start Your Streak!';
+      body = 'Log your first food entry today and start building your streak!';
+    } else if (currentStreak < 7) {
+      title = `🔥 Keep Your ${currentStreak}-Day Streak Alive!`;
+      body = `Don't break it now! Log your food intake within the next 12 hours.`;
+    } else if (currentStreak < 30) {
+      title = `🔥 Amazing ${currentStreak}-Day Streak!`;
+      body = `You're on fire! Keep going and log your food today.`;
+    } else {
+      title = `🔥 Outstanding ${currentStreak}-Day Streak!`;
+      body = `You're a streak champion! Keep maintaining this incredible habit.`;
+    }
+
+    const message = {
+      to: token,
+      sound: 'default',
+      title: title,
+      body: body,
+      data: {
+        type: 'streak',
+        currentStreak: currentStreak.toString(),
+      },
+      badge: 1,
+      priority: 'high',
+      channelId: 'streak',
+    };
+
+    try {
+      const [ticket] = await expo.sendPushNotificationsAsync([message]);
+      
+      if (ticket.status === 'ok') {
+        console.log(`✅ Streak reminder sent to user: ${userId}`);
+        return { sent: true, ticketId: ticket.id };
+      } else {
+        console.error(`❌ Streak reminder failed: ${ticket.message}`);
+        return { sent: false, reason: ticket.message };
+      }
+    } catch (error) {
+      console.error(`❌ Error sending streak reminder:`, error.message);
+      return { sent: false, reason: error.message };
+    }
+  } catch (error) {
+    console.error('❌ Error in sendStreakReminder:', error);
+    return { sent: false, reason: error.message };
+  }
+};

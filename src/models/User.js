@@ -413,6 +413,44 @@ const userSchema = new mongoose.Schema({
       type: Date,
       default: null
     }
+  },
+  // Daily Streak Tracking
+  streakData: {
+    streakCount: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    lastEntryDate: {
+      type: Date,
+      default: null
+    },
+    longestStreak: {
+      type: Number,
+      default: 0,
+      min: 0
+    },
+    streakHistory: [
+      {
+        date: {
+          type: String, // YYYY-MM-DD format
+          required: true
+        },
+        hasEntry: {
+          type: Boolean,
+          default: false
+        },
+        entryType: {
+          type: String,
+          enum: ['food', 'water', 'both'],
+          default: 'food'
+        },
+        timestamp: {
+          type: Date,
+          default: Date.now
+        }
+      }
+    ]
   }
 });
 
