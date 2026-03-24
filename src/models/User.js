@@ -202,6 +202,27 @@ const userSchema = new mongoose.Schema({
       }
     }
   ],
+  // Exercise completions tracking (for specific exercises with duration)
+  exerciseCompletions: [
+    {
+      exerciseName: {
+        type: String,
+        required: true
+      },
+      duration: {
+        type: Number, // in seconds
+        required: true
+      },
+      date: {
+        type: String, // YYYY-MM-DD format
+        required: true
+      },
+      timestamp: {
+        type: Date,
+        default: Date.now
+      }
+    }
+  ],
   // Weekly nutrition summary
   weeklyNutritionSummary: [
     {
