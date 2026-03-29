@@ -196,6 +196,18 @@ const userSchema = new mongoose.Schema({
       exerciseType: String,
       duration: Number, // in minutes
       caloriesBurned: Number,
+      fatBurnGrams: {
+        type: Number,
+        default: 0
+      },
+      intensity: {
+        type: String, // Light, Moderate, Vigorous, Very Vigorous
+        default: 'Moderate'
+      },
+      met: {
+        type: Number,
+        default: 5.0
+      },
       timestamp: {
         type: Date,
         default: Date.now

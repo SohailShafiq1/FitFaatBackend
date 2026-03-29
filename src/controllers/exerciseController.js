@@ -1,16 +1,15 @@
 import User from '../models/User.js';
+import CalorieBurn from '../models/CalorieBurn.js';
+import { calculateCaloriesBurned, getCalorieMessage } from '../utils/calorieCalculator.js';
 
 /**
  * POST /api/exercise/finish
  * Save exercise completion with exercise name and duration in seconds
+ * Auto-calculates calories burned based on user weight and MET value
  * Body: { userId, exerciseName, durationSeconds }
  */
 export const finishExercise = async (req, res) => {
   try {
-    console.log('=== Exercise Finish Request ===');
-    console.log('Request Body:', req.body);
-    console.log('Request Headers:', req.headers);
-    
     const { userId, exerciseName, durationSeconds } = req.body;
 
     // Validation
@@ -47,6 +46,16 @@ export const finishExercise = async (req, res) => {
     // Get current date in YYYY-MM-DD format
     const today = new Date().toISOString().split('T')[0];
 
+    // Calculate calories burned if user has weight
+    let calorieData = null;
+    if (user.userInfo?.weight) {
+      calorieData = calculateCaloriesBurned(
+        user.userInfo.weight,
+        durationSeconds,
+        exerciseName
+      );
+    }
+
     // Create exercise completion record
     const exerciseCompletion = {
       exerciseName: exerciseName.trim(),
@@ -57,6 +66,37 @@ export const finishExercise = async (req, res) => {
 
     // Add to user's exerciseCompletions array
     user.exerciseCompletions.push(exerciseCompletion);
+
+    // Save to caloriesBurnedLog if we calculated calories
+    let calorieBurnDoc = null;
+    if (calorieData) {
+      const calorieEntry = {
+        date: today,
+        exerciseType: exerciseName.trim(),
+        duration: Math.round(durationSeconds / 60), // in minutes
+        caloriesBurned: calorieData.calories,
+        timestamp: new Date(),
+        fatBurnGrams: calorieData.fatBurnGrams,
+        intensity: calorieData.intensity,
+        met: calorieData.met
+      };
+
+      user.caloriesBurnedLog.push(calorieEntry);
+
+      // Also save to separate CalorieBurn collection for independent access
+      calorieBurnDoc = await CalorieBurn.create({
+        userId: userId,
+        date: today,
+        exerciseType: exerciseName.trim(),
+        duration: Math.round(durationSeconds / 60),
+        caloriesBurned: calorieData.calories,
+        fatBurnGrams: calorieData.fatBurnGrams,
+        intensity: calorieData.intensity,
+        met: calorieData.met,
+        exerciseCompletionId: null // Can be linked if needed
+      });
+    }
+
     await user.save();
 
     // Send success response
@@ -65,10 +105,13 @@ export const finishExercise = async (req, res) => {
       message: 'Exercise completion saved successfully',
       data: {
         exerciseCompletion,
-        totalExerciseCompletions: user.exerciseCompletions.length
+        calorieData,
+        calorieBurnId: calorieBurnDoc?._id, // ID for separate collection reference
+        motivationalMessage: calorieData ? getCalorieMessage(calorieData.calories) : null,
+        totalExerciseCompletions: user.exerciseCompletions.length,
+        totalCaloriesBurned: user.caloriesBurnedLog.reduce((sum, ex) => sum + ex.caloriesBurned, 0)
       }
     });
-
   } catch (error) {
     console.error('Error saving exercise completion:', error);
     res.status(500).json({
