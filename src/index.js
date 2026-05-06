@@ -26,7 +26,7 @@ import paymentRoutes from './routes/payment.js';
 import pushTokenRoutes from './routes/pushToken.js';
 import streakRoutes from './routes/streak.js';
 import userRoutes from './routes/user.js';
-import videoRoutes from './routes/video.js';
+
 import { initializeSocketIO } from './socket/chatSocket.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -74,7 +74,7 @@ app.use('/api/chat', chatRoutes);
 app.use('/api/chatbot', chatbotRoutes); // AI Chatbot routes
 app.use('/api/custom-recipes', customRecipesRoutes); // Custom Recipes routes
 app.use('/api/payment', paymentRoutes); // Payment & Premium routes
-app.use('/api/video', videoRoutes); // Twilio Video routes
+
 
 // Error handler
 app.use(errorHandler);

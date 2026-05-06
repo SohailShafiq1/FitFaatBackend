@@ -1,0 +1,566 @@
+================================================================================
+        FITFAAT BACKEND - ZEGOCLOUD MIGRATION PLAN
+================================================================================
+        Replacing Twilio with ZegoCloud for Doctor-Patient Video Calls
+        Date: April 26, 2026
+================================================================================
+
+
+TABLE OF CONTENTS
+-----------------
+1. Current Backend Twilio Architecture (What Exists Today)
+2. What ZegoCloud Changes on the Backend
+3. NPM Package Changes
+4. Files to DELETE (Twilio Removal)
+5. Files to MODIFY
+6. Environment Variable Changes
+7. Step-by-Step Implementation Order
+8. How Backend Video Flow Changes (Before vs After)
+9. What the Backend KEEPS (No Changes)
+10. Testing Checklist
+11. Common Issues & Troubleshooting
+
+
+================================================================================
+1. CURRENT BACKEND TWILIO ARCHITECTURE (WHAT EXISTS TODAY)
+================================================================================
+
+The backend currently has TWO sets of Twilio/video-call code:
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                                                                            ║
+║  SET 1: REST API ENDPOINTS (Twilio Token Generation)                       ║
+║  ────────────────────────────────────────────────────                       ║
+║                                                                            ║
+║  File: src/routes/video.js                                                 ║
+║  File: src/controllers/videoController.js                                  ║
+║  Registered in: src/index.js (line 29, line 77)                            ║
+║                                                                            ║
+║  Endpoints:                                                                ║
+║    POST   /api/video/token              - Generate Twilio access token     ║
+║    GET    /api/video/rooms/:roomName    - Get room info                    ║
+║    POST   /api/video/rooms/:roomName/end - End a video room               ║
+║    GET    /api/video/active-rooms       - Get all active rooms             ║
+║                                                                            ║
+║  What it does:                                                             ║
+║    - Imports 'twilio' npm package                                          ║
+║    - Uses Twilio JWT AccessToken + VideoGrant to generate tokens           ║
+║    - Tracks active rooms in an in-memory Map                               ║
+║    - Uses hardcoded Twilio credentials as fallback:                        ║
+║      * TWILIO_ACCOUNT_SID                                                  ║
+║      * TWILIO_API_KEY_SID                                                  ║
+║      * TWILIO_API_KEY_SECRET                                               ║
+║                                                                            ║
+╠══════════════════════════════════════════════════════════════════════════════╣
+║                                                                            ║
+║  SET 2: SOCKET.IO EVENT HANDLERS (Call Signaling)                          ║
+║  ────────────────────────────────────────────────                           ║
+║                                                                            ║
+║  File: src/socket/chatSocket.js                                            ║
+║                                                                            ║
+║  GROUP A - Generic call signaling (lines 773-899):                         ║
+║    socket.on('call:initiate')  -> emits 'call:incoming'                    ║
+║    socket.on('call:accept')    -> emits 'call:accepted'                    ║
+║    socket.on('call:reject')    -> emits 'call:rejected'                    ║
+║    socket.on('call:end')       -> emits 'call:ended'                       ║
+║                                                                            ║
+║  GROUP B - Twilio-specific signaling (lines 901-1028):                     ║
+║    socket.on('video:call-user')    -> emits 'video:incoming-call'          ║
+║    socket.on('video:accept-call')  -> emits 'video:call-accepted'          ║
+║    socket.on('video:reject-call')  -> emits 'video:call-rejected'          ║
+║    socket.on('video:end-call')     -> emits 'video:call-ended'             ║
+║                                                                            ║
+║  What they do:                                                             ║
+║    - GROUP A: Checks appointment access before allowing call initiation,   ║
+║      then relays call events between sockets in the same room              ║
+║    - GROUP B: Routes Twilio-specific video call events between             ║
+║      user-level socket rooms (user:{userId})                               ║
+║                                                                            ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+NPM DEPENDENCY:
+  package.json (line 27): "twilio": "^5.12.1"
+
+
+================================================================================
+2. WHAT ZEGOCLOUD CHANGES ON THE BACKEND
+================================================================================
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                                                                            ║
+║  KEY INSIGHT: ZegoCloud handles ALL video signaling CLIENT-SIDE.           ║
+║                                                                            ║
+║  Unlike Twilio, which required:                                            ║
+║    1. Server-side token generation (REST endpoint)                         ║
+║    2. Server-side call signaling (socket events)                           ║
+║                                                                            ║
+║  ZegoCloud needs NEITHER of these:                                         ║
+║    1. Token generation uses App Sign on the client (no server needed)      ║
+║    2. Call signaling is built into ZegoCloud SDK (no socket events)        ║
+║                                                                            ║
+║  RESULT: The backend migration is almost entirely REMOVAL of code.         ║
+║  No new ZegoCloud-specific code needs to be written on the backend.        ║
+║                                                                            ║
+║  (For production with enhanced security, you CAN add server-side           ║
+║  token generation using ZegoCloud Server API, but it is OPTIONAL.          ║
+║  The App Sign approach is sufficient for 1-on-1 doctor-patient calls.)     ║
+║                                                                            ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+SUMMARY OF BACKEND CHANGES:
+  - DELETE: Twilio REST endpoints (token, rooms)
+  - DELETE: All call-related socket event handlers
+  - DELETE: Twilio npm package
+  - DELETE: Twilio environment variables
+  - KEEP:   Everything else (chat, appointments, auth, etc.)
+  - ADD:    Nothing new (ZegoCloud is entirely client-side)
+
+
+================================================================================
+3. NPM PACKAGE CHANGES
+================================================================================
+
+A) REMOVE Twilio package:
+   Command: npm uninstall twilio
+
+   This removes from package.json:
+     "twilio": "^5.12.1"
+
+B) NO NEW PACKAGES TO INSTALL:
+   - ZegoCloud has NO server-side SDK requirement for basic usage
+   - All ZegoCloud packages are frontend-only (React Native)
+
+C) Verify after uninstall:
+   - Run: npm ls twilio
+   - Should show: (empty) — no twilio dependency remaining
+   - Run: npm install (to clean up package-lock.json)
+
+
+================================================================================
+4. FILES TO DELETE (TWILIO REMOVAL)
+================================================================================
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                                                                            ║
+║  FILE 1: src/controllers/videoController.js  [DELETE ENTIRELY]             ║
+║  ─────────────────────────────────────────────────────────────              ║
+║  Why: Contains 100% Twilio-specific code                                   ║
+║  What's in it:                                                             ║
+║    - import twilio from 'twilio' (line 1)                                  ║
+║    - Twilio AccessToken + VideoGrant token generation (lines 19-85)        ║
+║    - In-memory room tracking with activeRooms Map (lines 12, 50-67)       ║
+║    - getRoomInfo, endRoom, getActiveRooms functions (lines 92-205)        ║
+║    - Hardcoded Twilio credentials as fallbacks (lines 7-9)                ║
+║  None of this is needed with ZegoCloud.                                    ║
+║                                                                            ║
+╠══════════════════════════════════════════════════════════════════════════════╣
+║                                                                            ║
+║  FILE 2: src/routes/video.js  [DELETE ENTIRELY]                            ║
+║  ──────────────────────────────────────────────                             ║
+║  Why: Routes to the deleted videoController                                ║
+║  What's in it:                                                             ║
+║    - POST /api/video/token (Twilio token generation)                       ║
+║    - GET  /api/video/rooms/:roomName (room info)                           ║
+║    - POST /api/video/rooms/:roomName/end (end room)                        ║
+║    - GET  /api/video/active-rooms (list active rooms)                      ║
+║  None of these endpoints are needed with ZegoCloud.                        ║
+║                                                                            ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+
+================================================================================
+5. FILES TO MODIFY
+================================================================================
+
+A) src/index.js  [REMOVE VIDEO ROUTE REGISTRATION]
+   ──────────────────────────────────────────────────
+
+   Changes (2 lines to remove):
+
+   REMOVE line 29:
+     import videoRoutes from './routes/video.js';
+
+   REMOVE line 77:
+     app.use('/api/video', videoRoutes); // Twilio Video routes
+
+   Everything else in index.js stays exactly the same.
+   All other route registrations, middleware, MongoDB connection,
+   Socket.io initialization — all UNCHANGED.
+
+
+B) src/socket/chatSocket.js  [REMOVE CALL SOCKET HANDLERS]
+   ──────────────────────────────────────────────────────────
+
+   This file is 1097 lines. We are removing lines 773-1028 (the call
+   signaling handlers). Everything else STAYS.
+
+   REMOVE GROUP A - Generic call signaling (lines 773-899):
+   ─────────────────────────────────────────────────────────
+     socket.on('call:initiate')   (lines 775-830)
+       - Verifies appointment access, emits 'call:incoming' to room
+     socket.on('call:accept')     (lines 835-851)
+       - Emits 'call:accepted' to room
+     socket.on('call:reject')     (lines 856-871)
+       - Emits 'call:rejected' to room
+     socket.on('call:end')        (lines 876-899)
+       - Emits 'call:ended' to room
+
+   REMOVE GROUP B - Twilio-specific signaling (lines 901-1028):
+   ─────────────────────────────────────────────────────────────
+     socket.on('video:call-user')     (lines 904-941)
+       - Emits 'video:incoming-call' to user room
+     socket.on('video:accept-call')   (lines 946-984)
+       - Emits 'video:call-accepted' to caller room
+     socket.on('video:reject-call')   (lines 989-1006)
+       - Emits 'video:call-rejected' to caller room
+     socket.on('video:end-call')      (lines 1011-1028)
+       - Emits 'video:call-ended' to room
+
+   KEEP everything else in chatSocket.js:
+   ───────────────────────────────────────
+     - Socket.io authentication middleware (lines 90-104)
+     - socket.on('connection') setup (lines 106-138)
+     - socket.on('join-appointment') (lines 143-261)
+     - socket.on('send-message') (lines 266-548)
+     - socket.on('typing') (lines 553-561)
+     - socket.on('message-delivered') (lines 566-586)
+     - socket.on('message-read') (lines 591-612)
+     - socket.on('mark-all-read') (lines 617-673)
+     - socket.on('access-granted') (lines 678-721)
+     - socket.on('check-access') (lines 726-767)
+     - socket.on('leave-appointment') (lines 1030-1034)
+     - socket.on('disconnect') (lines 1039-1043)
+     - Periodic appointment check interval (lines 1046-1093)
+     - isChatAllowed helper function (lines 11-76)
+
+   ALSO KEEP this comment block that precedes call:initiate.
+   The comment at line 770-771 says "Leave appointment" but the actual
+   handler is at line 1030. Just clean up the orphaned comment at
+   lines 770-771 when removing the call handlers.
+
+
+C) .env / .env.example  [REMOVE TWILIO VARIABLES]
+   ──────────────────────────────────────────────────
+
+   REMOVE these environment variables (if they exist in .env):
+     TWILIO_ACCOUNT_SID=...
+     TWILIO_API_KEY_SID=...
+     TWILIO_API_KEY_SECRET=...
+
+   NOTE: The .env.example file currently does NOT list Twilio vars
+   (the controller had hardcoded fallbacks). No change needed to
+   .env.example unless Twilio vars were manually added to .env.
+
+   NO NEW ENVIRONMENT VARIABLES NEEDED:
+     - ZegoCloud App ID and App Sign are frontend-only
+     - They go in the frontend .env and app.config.js
+     - The backend does not need ZEGO_APP_ID or ZEGO_APP_SIGN
+
+
+================================================================================
+6. ENVIRONMENT VARIABLE CHANGES
+================================================================================
+
+REMOVE (from .env if present):
+   TWILIO_ACCOUNT_SID=AC904a516386c9b67c9e8db0f33cd03a4c
+   TWILIO_API_KEY_SID=SK84439d07fe5c90778dcb3a940f2ab912
+   TWILIO_API_KEY_SECRET=CNSNSsX2BT3axQJ9F2isiZHIGxkQorQq
+
+ADD: Nothing. ZegoCloud credentials are frontend-only.
+
+NOTE: The Twilio credentials were HARDCODED as fallback defaults in
+videoController.js (lines 7-9). Deleting that file removes them.
+However, check your .env file and remove them there too if present.
+
+
+================================================================================
+7. STEP-BY-STEP IMPLEMENTATION ORDER
+================================================================================
+
+Follow this exact order to minimize breakage:
+
+STEP 1: Backup Current Twilio Files
+   - Copy src/controllers/videoController.js to a backup location
+   - Copy src/routes/video.js to a backup location
+   - Save a copy of the current chatSocket.js call handlers (lines 773-1028)
+
+STEP 2: Uninstall Twilio Package
+   - Run: npm uninstall twilio
+   - Verify: Check package.json no longer has "twilio" dependency
+   - Run: npm install (to clean up package-lock.json)
+
+STEP 3: Delete Twilio Files
+   - Delete: src/controllers/videoController.js
+   - Delete: src/routes/video.js
+
+STEP 4: Modify src/index.js
+   - Remove: import videoRoutes from './routes/video.js';  (line 29)
+   - Remove: app.use('/api/video', videoRoutes);           (line 77)
+
+STEP 5: Modify src/socket/chatSocket.js
+   - Remove ALL call/video socket event handlers (lines 773-1028):
+     * socket.on('call:initiate')
+     * socket.on('call:accept')
+     * socket.on('call:reject')
+     * socket.on('call:end')
+     * socket.on('video:call-user')
+     * socket.on('video:accept-call')
+     * socket.on('video:reject-call')
+     * socket.on('video:end-call')
+   - KEEP socket.on('leave-appointment') at line 1030
+   - KEEP socket.on('disconnect') at line 1039
+   - KEEP the periodic check interval at line 1046
+
+STEP 6: Clean Environment Variables
+   - Remove TWILIO_ACCOUNT_SID, TWILIO_API_KEY_SID, TWILIO_API_KEY_SECRET
+     from .env file (if present)
+
+STEP 7: Test Backend Starts
+   - Run: npm run dev
+   - Verify: Server starts without errors
+   - Verify: "MongoDB Connected" appears
+   - Verify: "Socket.io initialized for real-time chat" appears
+   - Verify: No "Cannot find module" errors for deleted files
+
+STEP 8: Test Chat Still Works
+   - Connect from frontend via Socket.io
+   - Test join-appointment, send-message, typing events
+   - All chat functionality should work exactly as before
+
+
+================================================================================
+8. HOW BACKEND VIDEO FLOW CHANGES (BEFORE vs AFTER)
+================================================================================
+
+BEFORE (Twilio - Current Implementation):
+──────────────────────────────────────────
+  1. Frontend clicks "Start Call" or Video Camera icon
+  2. Frontend calls POST /api/video/token to get Twilio token
+  3. Backend generates Twilio AccessToken + VideoGrant
+  4. Backend returns JWT token to frontend
+  5. Frontend uses token to connect to Twilio Video room
+  6. Frontend emits 'video:call-user' socket event
+  7. Backend relays 'video:incoming-call' to receiver
+  8. Receiver accepts -> frontend emits 'video:accept-call'
+  9. Backend relays 'video:call-accepted' to caller
+  10. Both connect to Twilio Video room using tokens
+  11. Call ends -> 'video:end-call' / 'call:end' socket events
+  12. Backend relays end notification to all participants
+
+  Backend involvement: HEAVY
+    - Token generation (REST API)
+    - Call signaling (8 socket event handlers)
+    - Room tracking (in-memory Map)
+
+
+AFTER (ZegoCloud - New Implementation):
+────────────────────────────────────────
+  1. Frontend clicks "Start Call" or Video Camera icon
+  2. Frontend navigates to ZegoCloud video-call screen
+  3. Frontend uses App ID + App Sign to connect directly to ZegoCloud
+  4. Both users join the same ZegoCloud room (using appointmentId)
+  5. ZegoCloud SDK handles all video/audio/signaling internally
+  6. Call ends when user clicks ZegoCloud's built-in end button
+  7. Frontend navigates back to previous screen
+
+  Backend involvement: NONE
+    - No token generation needed (App Sign is client-side)
+    - No call signaling needed (ZegoCloud handles it)
+    - No room tracking needed (ZegoCloud manages rooms)
+
+  ┌──────────────────────────────────────────────────────────┐
+  │                                                          │
+  │  The backend becomes COMPLETELY UNINVOLVED in video       │
+  │  calls. It only handles chat, appointments, auth, etc.   │
+  │                                                          │
+  │  ZegoCloud replaces both Twilio AND the custom socket    │
+  │  signaling that was built on top of it.                  │
+  │                                                          │
+  └──────────────────────────────────────────────────────────┘
+
+
+================================================================================
+9. WHAT THE BACKEND KEEPS (NO CHANGES)
+================================================================================
+
+The following backend components are COMPLETELY UNAFFECTED:
+
+  ✅ src/index.js (minus 2 removed lines)
+  ✅ src/socket/chatSocket.js (minus removed call handlers)
+
+  ✅ ALL route files (except deleted video.js):
+     - src/routes/admin.js
+     - src/routes/adminAuth.js
+     - src/routes/appointments.js
+     - src/routes/auth.js
+     - src/routes/calorie.js
+     - src/routes/chat.js
+     - src/routes/chatbot.js
+     - src/routes/customRecipes.js
+     - src/routes/dailyLogs.js
+     - src/routes/dietPlan.js
+     - src/routes/doctorDietPlan.js
+     - src/routes/doctors.js
+     - src/routes/exercise.js
+     - src/routes/food.js
+     - src/routes/news.js
+     - src/routes/payment.js
+     - src/routes/pushToken.js
+     - src/routes/streak.js
+     - src/routes/user.js
+
+  ✅ ALL controller files (except deleted videoController.js):
+     - src/controllers/adminAuthController.js
+     - src/controllers/adminController.js
+     - src/controllers/appointmentController.js
+     - src/controllers/calorieController.js
+     - src/controllers/chatController.js
+     - src/controllers/chatbotController.js
+     - src/controllers/customRecipeController.js
+     - src/controllers/dailyLogController.js
+     - src/controllers/dietPlan.js
+     - src/controllers/doctorController.js
+     - src/controllers/doctorDietPlanController.js
+     - src/controllers/exerciseController.js
+     - src/controllers/foodController.js
+     - src/controllers/newsController.js
+     - src/controllers/pushTokenController.js
+     - src/controllers/streakController.js
+
+  ✅ ALL models (no changes):
+     - Admin, CalorieBurn, ChatBotChat, ChatMessage, CustomRecipe,
+       DailyLog, DietPlan, Doctor, DoctorDietPlan, News, OTP,
+       PushToken, User, WeeklyTracking
+
+  ✅ ALL services (no changes):
+     - clarifaiService.js, geminiService.js, notificationService.js
+
+  ✅ ALL middleware (no changes):
+     - auth.js, error.js, upload.js
+
+  ✅ ALL utils (no changes):
+     - calorieCalculator.js, chatLogger.js, conversationContext.js,
+       emailService.js, healthDetection.js, responseTemplates.js,
+       streakHelper.js
+
+  ✅ Socket.io chat functionality (all kept):
+     - join-appointment, send-message, typing, message-delivered,
+       message-read, mark-all-read, access-granted, check-access,
+       leave-appointment, disconnect
+     - Push notification integration
+     - Periodic appointment check
+     - isChatAllowed helper function
+
+  ✅ ALL npm packages EXCEPT twilio:
+     - bcryptjs, cors, dotenv, expo-server-sdk, express,
+       express-validator, jsonwebtoken, mongoose, morgan,
+       multer, nodemailer, socket.io, stripe
+
+
+================================================================================
+10. TESTING CHECKLIST
+================================================================================
+
+After completing all steps, verify the following:
+
+SERVER STARTUP:
+[ ] 1.  Run: npm run dev
+[ ] 2.  Server starts on configured PORT without errors
+[ ] 3.  "MongoDB Connected" message appears
+[ ] 4.  "Socket.io initialized for real-time chat" message appears
+[ ] 5.  No "Cannot find module" or import errors
+
+CHAT FUNCTIONALITY (must still work):
+[ ] 6.  Socket.io connection from frontend succeeds
+[ ] 7.  join-appointment event works correctly
+[ ] 8.  send-message event works correctly
+[ ] 9.  Messages are saved to MongoDB
+[ ] 10. Messages are broadcast to room participants
+[ ] 11. user-new-message notification works for offline users
+[ ] 12. Push notifications still fire for offline recipients
+[ ] 13. Typing indicator works
+[ ] 14. Mark-all-read works
+[ ] 15. Chat access control (isChatAllowed) works
+
+APPOINTMENT FUNCTIONALITY (must still work):
+[ ] 16. POST /api/appointments/book works
+[ ] 17. GET /api/appointments/my-appointments works
+[ ] 18. PUT /api/appointments/:id/cancel works
+[ ] 19. PUT /api/appointments/doctor/:id/:id/approve works
+
+REMOVED ENDPOINTS (must return 404):
+[ ] 20. POST /api/video/token returns 404 (not found)
+[ ] 21. GET /api/video/rooms/test returns 404
+[ ] 22. GET /api/video/active-rooms returns 404
+
+REMOVED SOCKET EVENTS (must not respond):
+[ ] 23. Emitting 'call:initiate' does nothing (no crash)
+[ ] 24. Emitting 'video:call-user' does nothing (no crash)
+
+ALL OTHER ROUTES (spot-check):
+[ ] 25. Authentication (login/register) works
+[ ] 26. User profile endpoints work
+[ ] 27. Doctor endpoints work
+[ ] 28. Chatbot endpoints work
+
+
+================================================================================
+11. COMMON ISSUES & TROUBLESHOOTING
+================================================================================
+
+Issue: "Cannot find module './routes/video.js'"
+Fix:   You removed the file but didn't remove the import in src/index.js.
+       Remove line 29 (import) and line 77 (app.use) from src/index.js.
+
+Issue: "Cannot find module 'twilio'"
+Fix:   You removed the twilio package but videoController.js still exists.
+       Delete src/controllers/videoController.js.
+
+Issue: Server starts but frontend video calls don't work
+Fix:   This is expected! The backend no longer handles video calls.
+       Video calls now work entirely through ZegoCloud on the frontend.
+       Implement the FRONTEND ZegoCloud plan (ZEGOCLOUD_IMPLEMENTATION_PLAN.txt).
+
+Issue: Chat messages no longer work after changes
+Fix:   Make sure you ONLY removed the call/video socket handlers
+       (lines 773-1028). Do NOT remove the chat handlers (lines 143-767)
+       or the leave/disconnect handlers (lines 1030-1043).
+
+Issue: "twilio" still appears in package-lock.json
+Fix:   Run: npm install (regenerates lock file after uninstall)
+
+Issue: Frontend still tries to call POST /api/video/token
+Fix:   The frontend code hasn't been updated yet. After backend changes,
+       implement the frontend ZegoCloud plan. The frontend will no longer
+       call /api/video/token — ZegoCloud uses client-side App Sign instead.
+
+Issue: Frontend still emits 'call:initiate' or 'video:call-user'
+Fix:   These events will be silently ignored (Socket.io doesn't crash
+       on unknown events). The frontend ZegoCloud migration will remove
+       these emissions. No backend harm from leftover frontend events.
+
+
+================================================================================
+                        END OF BACKEND IMPLEMENTATION PLAN
+================================================================================
+
+ESTIMATED TIME TO IMPLEMENT: 30 minutes - 1 hour
+DIFFICULTY LEVEL: Easy (mostly deletion of code)
+RISK LEVEL: Very Low (removing unused code, no new code added)
+
+FILES SUMMARY:
+  DELETE: src/controllers/videoController.js  (206 lines - Twilio token gen)
+  DELETE: src/routes/video.js                 (41 lines - video API routes)
+  MODIFY: src/index.js                        (remove 2 lines)
+  MODIFY: src/socket/chatSocket.js            (remove ~256 lines of call handlers)
+  MODIFY: .env                                (remove Twilio vars if present)
+  REMOVE: "twilio" npm package
+
+IMPORTANT NOTES:
+  - This backend plan should be implemented TOGETHER with the frontend plan
+  - The frontend plan (ZEGOCLOUD_IMPLEMENTATION_PLAN.txt) handles the actual
+    ZegoCloud integration — all new ZegoCloud code lives on the frontend
+  - The backend simply removes Twilio code it no longer needs
+  - Chat and all other functionality remains 100% intact
+  - No new backend endpoints, socket events, or packages are needed
+================================================================================

@@ -143,6 +143,122 @@ export const sendOTPEmail = async (email, otp) => {
   }
 };
 
+// Send OTP email for password reset
+export const sendPasswordResetEmail = async (email, otp) => {
+  try {
+    const transporter = createTransporter();
+
+    const mailOptions = {
+      from: `"FitFaat" <${process.env.EMAIL_USER}>`,
+      to: email,
+      subject: 'FitFaat - Password Reset Code',
+      html: `
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <style>
+            body {
+              font-family: Arial, sans-serif;
+              background-color: #f4f7fb;
+              margin: 0;
+              padding: 0;
+            }
+            .container {
+              max-width: 600px;
+              margin: 40px auto;
+              background-color: #ffffff;
+              border-radius: 12px;
+              overflow: hidden;
+              box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+            }
+            .header {
+              background: linear-gradient(135deg, #0891B2 0%, #10B981 100%);
+              padding: 32px;
+              text-align: center;
+              color: #ffffff;
+            }
+            .content {
+              padding: 36px 30px;
+              text-align: center;
+            }
+            .otp-box {
+              background-color: #F0F9FF;
+              border: 2px dashed #0891B2;
+              border-radius: 10px;
+              padding: 18px 24px;
+              margin: 26px 0;
+              display: inline-block;
+            }
+            .otp {
+              font-size: 34px;
+              font-weight: bold;
+              color: #0891B2;
+              letter-spacing: 8px;
+              margin: 0;
+            }
+            .message {
+              color: #475569;
+              font-size: 16px;
+              line-height: 1.6;
+              margin: 16px 0;
+            }
+            .warning {
+              background-color: #fff7ed;
+              border-left: 4px solid #F59E0B;
+              color: #92400E;
+              margin-top: 24px;
+              padding: 14px 16px;
+              text-align: left;
+              border-radius: 6px;
+            }
+            .footer {
+              background-color: #F8FAFC;
+              color: #64748B;
+              font-size: 13px;
+              padding: 18px;
+              text-align: center;
+            }
+          </style>
+        </head>
+        <body>
+          <div class="container">
+            <div class="header">
+              <h1 style="margin: 0; font-size: 28px;">FitFaat</h1>
+              <p style="margin: 10px 0 0 0;">Password Reset</p>
+            </div>
+            <div class="content">
+              <h2 style="color: #0F172A; margin-top: 0;">Reset Your Password</h2>
+              <p class="message">
+                Use this one-time code in the FitFaat app to reset your password.
+              </p>
+              <div class="otp-box">
+                <p class="otp">${otp}</p>
+              </div>
+              <p class="message">
+                This code expires in 10 minutes.
+              </p>
+              <div class="warning">
+                If you did not request a password reset, you can safely ignore this email.
+              </div>
+            </div>
+            <div class="footer">
+              <p style="margin: 0;">FitFaat account security</p>
+            </div>
+          </div>
+        </body>
+        </html>
+      `
+    };
+
+    const info = await transporter.sendMail(mailOptions);
+    console.log('Password reset email sent successfully:', info.messageId);
+    return { success: true, messageId: info.messageId };
+  } catch (error) {
+    console.error('Error sending password reset email:', error);
+    throw new Error('Failed to send password reset email');
+  }
+};
+
 // Send welcome email after successful verification
 export const sendWelcomeEmail = async (email, username) => {
   try {

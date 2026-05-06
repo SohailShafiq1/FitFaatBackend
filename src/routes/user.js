@@ -5,8 +5,16 @@ import path, { dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { protect } from '../middleware/auth.js';
 import upload from '../middleware/upload.js';
+import CalorieBurn from '../models/CalorieBurn.js';
+import ChatBotChat from '../models/ChatBotChat.js';
+import ChatMessage from '../models/ChatMessage.js';
+import CustomRecipe from '../models/CustomRecipe.js';
 import DailyLog from '../models/DailyLog.js';
 import DietPlan from '../models/DietPlan.js';
+import Doctor from '../models/Doctor.js';
+import DoctorDietPlan from '../models/DoctorDietPlan.js';
+import OTP from '../models/OTP.js';
+import PushToken from '../models/PushToken.js';
 import User from '../models/User.js';
 import WeeklyTracking from '../models/WeeklyTracking.js';
 
@@ -47,6 +55,15 @@ function calculateHydrationGoal(weight, activityLevel = 'moderate', gender = 'ma
   if (hydrationMl > 4000) hydrationMl = 4000;
   
   return hydrationMl;
+}
+
+function deleteProfileImageFile(filename) {
+  if (!filename) return;
+
+  const imagePath = path.join(__dirname, '../../uploads/profiles', path.basename(filename));
+  if (fs.existsSync(imagePath)) {
+    fs.unlinkSync(imagePath);
+  }
 }
 
 // @route   PUT /api/user/onboarding
@@ -643,10 +660,7 @@ router.post(
 
       // Delete old profile image if exists
       if (user.profileImage) {
-        const oldImagePath = path.join(__dirname, '../../uploads/profiles', user.profileImage);
-        if (fs.existsSync(oldImagePath)) {
-          fs.unlinkSync(oldImagePath);
-        }
+        deleteProfileImageFile(user.profileImage);
       }
 
       // Update user with new profile image filename
@@ -697,10 +711,7 @@ router.delete('/delete-profile-picture', protect, async (req, res) => {
     }
 
     // Delete image file
-    const imagePath = path.join(__dirname, '../../uploads/profiles', user.profileImage);
-    if (fs.existsSync(imagePath)) {
-      fs.unlinkSync(imagePath);
-    }
+    deleteProfileImageFile(user.profileImage);
 
     // Remove from database
     user.profileImage = null;
@@ -752,6 +763,85 @@ router.get('/profile-picture', protect, async (req, res) => {
     res.status(500).json({
       success: false,
       message: 'Error getting profile picture',
+      error: error.message
+    });
+  }
+});
+
+// @route   DELETE /api/user/account
+// @desc    Permanently delete the authenticated user's account and related data
+// @access  Private
+router.delete('/account', protect, async (req, res) => {
+  try {
+    const userId = req.user?.id;
+
+    if (!userId) {
+      return res.status(401).json({
+        success: false,
+        message: 'Not authorized to delete this account'
+      });
+    }
+
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found'
+      });
+    }
+
+    const doctor = await Doctor.findOne({ userId });
+    const doctorId = doctor?._id;
+    const userObjectId = user._id;
+    const userAppointmentIds = (user.appointmentsBooked || []).map((appointment) => appointment._id.toString());
+
+    deleteProfileImageFile(user.profileImage);
+
+    await Promise.all([
+      DailyLog.deleteMany({ userId: userObjectId }),
+      WeeklyTracking.deleteMany({ userId: userObjectId }),
+      DietPlan.deleteMany({ userId: userObjectId }),
+      CalorieBurn.deleteMany({ userId: userObjectId }),
+      ChatBotChat.deleteMany({ userId: userObjectId }),
+      CustomRecipe.deleteMany({ userId: userObjectId }),
+      DoctorDietPlan.deleteMany({ patientId: userObjectId }),
+      PushToken.deleteMany({ userId: userId.toString() }),
+      OTP.deleteMany({ email: user.email }),
+      ChatMessage.deleteMany({
+        $or: [
+          { senderId: userObjectId },
+          { recipientId: userObjectId },
+          ...(userAppointmentIds.length > 0 ? [{ appointmentId: { $in: userAppointmentIds } }] : [])
+        ]
+      }),
+      Doctor.updateMany({}, { $pull: { bookedAppointments: { userId: userObjectId } } })
+    ]);
+
+    if (doctorId) {
+      await Promise.all([
+        DoctorDietPlan.deleteMany({ doctorId }),
+        ChatMessage.deleteMany({
+          $or: [
+            { senderId: doctorId },
+            { recipientId: doctorId }
+          ]
+        }),
+        User.updateMany({}, { $pull: { appointmentsBooked: { doctorId } } }),
+        Doctor.deleteOne({ _id: doctorId })
+      ]);
+    }
+
+    await User.deleteOne({ _id: userObjectId });
+
+    res.status(200).json({
+      success: true,
+      message: 'Account deleted successfully'
+    });
+  } catch (error) {
+    console.error('Error deleting account:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Error deleting account',
       error: error.message
     });
   }

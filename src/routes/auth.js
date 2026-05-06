@@ -5,7 +5,7 @@ import DailyLog from '../models/DailyLog.js';
 import OTP from '../models/OTP.js';
 import User from '../models/User.js';
 import WeeklyTracking from '../models/WeeklyTracking.js';
-import { generateOTP, sendOTPEmail, sendWelcomeEmail } from '../utils/emailService.js';
+import { generateOTP, sendOTPEmail, sendPasswordResetEmail, sendWelcomeEmail } from '../utils/emailService.js';
 
 const router = express.Router();
 
@@ -46,12 +46,13 @@ router.post(
       console.log('Generated OTP for', email, ':', otp);
 
       // Delete any existing OTPs for this email
-      await OTP.deleteMany({ email });
+      await OTP.deleteMany({ email, purpose: 'email-verification' });
 
       // Save OTP to database
       await OTP.create({
         email,
-        otp
+        otp,
+        purpose: 'email-verification'
       });
 
       // Send OTP email
@@ -100,7 +101,8 @@ router.post(
       // Find the most recent OTP for this email
       const otpRecord = await OTP.findOne({ 
         email, 
-        otp 
+        otp,
+        purpose: 'email-verification'
       }).sort({ createdAt: -1 });
 
       if (!otpRecord) {
@@ -171,7 +173,8 @@ router.post(
       // Check if OTP was verified for this email
       const verifiedOTP = await OTP.findOne({ 
         email, 
-        verified: true 
+        verified: true,
+        purpose: 'email-verification'
       }).sort({ createdAt: -1 });
 
       if (!verifiedOTP) {
@@ -273,7 +276,7 @@ router.post(
       }
 
       // Delete all OTPs for this email after successful registration
-      await OTP.deleteMany({ email });
+      await OTP.deleteMany({ email, purpose: 'email-verification' });
 
       // Send welcome email
       try {
@@ -410,6 +413,143 @@ router.post(
       res.status(500).json({
         success: false,
         message: 'An error occurred during login. Please try again.'
+      });
+    }
+  }
+);
+
+// @route   POST /api/auth/forgot-password/send-otp
+// @desc    Send password reset OTP to an existing user's email
+// @access  Public
+router.post(
+  '/forgot-password/send-otp',
+  [
+    body('email')
+      .isEmail()
+      .withMessage('Please include a valid email')
+      .normalizeEmail()
+  ],
+  async (req, res) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          success: false,
+          message: errors.array()[0].msg
+        });
+      }
+
+      const { email } = req.body;
+      const user = await User.findOne({ email });
+
+      // Avoid revealing whether an email is registered.
+      if (!user) {
+        return res.json({
+          success: true,
+          message: 'If an account exists for this email, a reset code has been sent.'
+        });
+      }
+
+      const otp = generateOTP();
+
+      await OTP.deleteMany({ email, purpose: 'password-reset' });
+      await OTP.create({
+        email,
+        otp,
+        purpose: 'password-reset'
+      });
+
+      await sendPasswordResetEmail(email, otp);
+
+      res.json({
+        success: true,
+        message: 'If an account exists for this email, a reset code has been sent.'
+      });
+    } catch (err) {
+      console.error('Forgot password OTP error:', err);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to send reset code. Please try again.'
+      });
+    }
+  }
+);
+
+// @route   POST /api/auth/forgot-password/reset
+// @desc    Reset password using email OTP
+// @access  Public
+router.post(
+  '/forgot-password/reset',
+  [
+    body('email')
+      .isEmail()
+      .withMessage('Please include a valid email')
+      .normalizeEmail(),
+    body('otp')
+      .isLength({ min: 6, max: 6 })
+      .withMessage('OTP must be 6 digits')
+      .isNumeric()
+      .withMessage('OTP must contain only numbers'),
+    body('newPassword')
+      .isLength({ min: 8 })
+      .withMessage('Password must be at least 8 characters')
+      .matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/)
+      .withMessage('Password must contain uppercase, lowercase, and number')
+  ],
+  async (req, res) => {
+    try {
+      const errors = validationResult(req);
+      if (!errors.isEmpty()) {
+        return res.status(400).json({
+          success: false,
+          message: errors.array()[0].msg
+        });
+      }
+
+      const { email, otp, newPassword } = req.body;
+
+      const otpRecord = await OTP.findOne({
+        email,
+        otp,
+        purpose: 'password-reset'
+      }).sort({ createdAt: -1 });
+
+      if (!otpRecord) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid or expired reset code'
+        });
+      }
+
+      const user = await User.findOne({ email }).select('+password');
+      if (!user) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid or expired reset code'
+        });
+      }
+
+      const isSamePassword = await user.validatePassword(newPassword);
+      if (isSamePassword) {
+        return res.status(400).json({
+          success: false,
+          message: 'New password must be different from your current password'
+        });
+      }
+
+      user.password = newPassword;
+      await user.save();
+      await OTP.deleteMany({ email, purpose: 'password-reset' });
+
+      res.json({
+        success: true,
+        message: 'Password reset successfully'
+      });
+    } catch (err) {
+      console.error('Reset password error:', err);
+      res.status(500).json({
+        success: false,
+        message: 'Failed to reset password. Please try again.'
       });
     }
   }

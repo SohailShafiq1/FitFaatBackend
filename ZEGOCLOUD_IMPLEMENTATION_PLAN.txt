@@ -1,0 +1,723 @@
+================================================================================
+        FITFAAT - ZEGOCLOUD VIDEO CALL IMPLEMENTATION PLAN
+================================================================================
+        Replacing Twilio with ZegoCloud for Doctor-Patient Video Calls
+        Date: April 26, 2026
+================================================================================
+
+
+TABLE OF CONTENTS
+-----------------
+1. Where ZegoCloud Will Be Triggered (EXACT SCREENS & BUTTONS)
+2. Prerequisites & Account Setup
+3. Package Installation
+4. Files to Remove / Clean Up (Twilio Removal)
+5. Files to Create (New ZegoCloud Implementation)
+6. Files to Modify (Integrate ZegoCloud)
+7. Backend Changes Required
+8. Environment Variables
+9. Step-by-Step Implementation Order
+10. How Video Call Flow Will Work (After Implementation)
+11. Testing Checklist
+12. Common Issues & Troubleshooting
+
+
+================================================================================
+1. WHERE ZEGOCLOUD WILL BE TRIGGERED (EXACT SCREENS & BUTTONS)
+================================================================================
+
+ZegoCloud video call will be triggered from exactly TWO places in the app:
+
+╔══════════════════════════════════════════════════════════════════════════════╗
+║                                                                            ║
+║  TRIGGER POINT 1: "Start Call" BUTTON                                      ║
+║  ─────────────────────────────────────                                     ║
+║  Screen:  Appointment Summary (appointment-summary.tsx)                    ║
+║  Location: Bottom of the screen, below "Appointment Summary" card          ║
+║  Button:  "Start Call (Not Ready)" / "Start Call"                          ║
+║  Icon:    Video camera icon + text                                         ║
+║  When:    After patient confirms appointment and countdown completes       ║
+║                                                                            ║
+║  Current behavior: Button is disabled with "(Not Ready)" text,             ║
+║                    becomes active after countdown. Currently navigates     ║
+║                    to old Twilio video-call screen.                        ║
+║                                                                            ║
+║  New behavior:     When clicked, opens ZegoCloud video call screen         ║
+║                    using appointmentId as the room ID. Both doctor         ║
+║                    and patient join the same ZegoCloud room.               ║
+║                                                                            ║
+║  File: app/(main)/(conference)/appointment-summary.tsx (line 235-261)      ║
+║                                                                            ║
+╠══════════════════════════════════════════════════════════════════════════════╣
+║                                                                            ║
+║  TRIGGER POINT 2: "Video Call" ICON (Camera Icon in Chat Header)           ║
+║  ───────────────────────────────────────────────────────────────            ║
+║  Screen:  Appointment Chat (AppointmentChat.tsx)                           ║
+║  Location: Top-right of chat header, next to doctor/patient name           ║
+║  Button:  Round teal/accent circle with video camera icon                  ║
+║  Component: VideoCallButton.tsx                                            ║
+║  When:    Anytime during an active chat session                            ║
+║                                                                            ║
+║  Current behavior: Calls useVideoCall hook's initiateCall() which          ║
+║                    emits socket events. Broken - nothing happens           ║
+║                    or app crashes.                                         ║
+║                                                                            ║
+║  New behavior:     When clicked, navigates directly to ZegoCloud           ║
+║                    video call screen using appointmentId as the            ║
+║                    room ID. Both doctor and patient can click              ║
+║                    this icon to join the same call.                        ║
+║                                                                            ║
+║  File: components/AppointmentChat.tsx (line 789-794)                       ║
+║  Button Component: components/VideoCallButton.tsx (unchanged)              ║
+║                                                                            ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+ALSO FIXED (bonus - same screen, same button pattern):
+
+  TRIGGER POINT 3: "Start Call" / "Join Call" in Appointment Details
+  ──────────────────────────────────────────────────────────────────
+  Screen:  Appointment Details (appointment-details.tsx)
+  Button:  "Start Call" or "Join Call" button at bottom
+  Current: Shows alert "Video call functionality not implemented" (STUB)
+  New:     Opens ZegoCloud video call screen with appointmentId
+  File:    app/(main)/(conference)/appointment-details.tsx (line 39-44)
+
+SUMMARY:
+  - "Start Call" button on Appointment Summary screen  --> ZegoCloud
+  - Video camera icon on Chat screen header            --> ZegoCloud
+  - "Start Call"/"Join Call" on Appointment Details     --> ZegoCloud
+  - All three use the SAME appointmentId as the room ID
+  - Both doctor and patient join the SAME room
+
+
+================================================================================
+2. PREREQUISITES & ACCOUNT SETUP
+================================================================================
+
+A) Create ZegoCloud Account:
+   - Go to: https://www.zegocloud.com/
+   - Sign up for a free account
+   - Create a new project in the ZegoCloud Console
+   - Select "Voice & Video Call" as the product
+   - Note down these TWO values:
+     * App ID (a number like 123456789)
+     * App Sign (a long string like "abcdef1234567890...")
+   - These are found in: Console > Project Management > Your Project
+
+B) Free Tier Info:
+   - 10,000 free minutes per month
+   - Supports 1-on-1 video calls (perfect for doctor-patient)
+   - No credit card required for free tier
+
+C) Development Requirements:
+   - Node.js (already have)
+   - Expo SDK 54 (already have)
+   - React Native 0.81.5 (already have)
+   - Android Studio (for building APK)
+   - Must use "dev build" or "EAS build" (NOT Expo Go)
+     Because ZegoCloud has native modules that Expo Go cannot run
+
+
+================================================================================
+3. PACKAGE INSTALLATION
+================================================================================
+
+A) Remove old Twilio package:
+   Command: npm uninstall react-native-twilio-video-webrtc
+
+B) Install ZegoCloud packages:
+   Command: npm install @zegocloud/zego-uikit-prebuilt-call-rn@latest
+   Command: npm install @zegocloud/zego-uikit-rn@latest
+   Command: npm install zego-express-engine-reactnative@latest
+
+C) Required peer dependencies (most already installed):
+   - react-native-screens (already have v4.16.0)
+   - react-native-safe-area-context (already have v5.6.0)
+   - react-native-gesture-handler (already have v2.28.0)
+   - @react-navigation/native (already have v7.1.8)
+   - expo-camera (already have v17.0.10) - needed for camera permissions
+
+D) Additional dependencies that may be needed:
+   Command: npm install react-native-encrypted-storage
+   Command: npm install @react-native-firebase/app @react-native-firebase/messaging
+   (Firebase is needed ONLY if you want offline call notifications / push)
+   (For basic in-app calls, Firebase is NOT required)
+
+E) Expo Config Plugin (app.config.js):
+   Add "expo-camera" to plugins if not already there (for camera/mic permissions)
+
+
+================================================================================
+4. FILES TO REMOVE / CLEAN UP (TWILIO REMOVAL)
+================================================================================
+
+Files to DELETE entirely:
+   - None (we will overwrite the existing video-call.tsx instead)
+
+Code to REMOVE from existing files:
+
+A) package.json:
+   - Remove: "react-native-twilio-video-webrtc": "^3.2.1"
+   (This happens automatically when you run npm uninstall)
+
+B) hooks/useVideoCall.ts:
+   - This entire file will be REWRITTEN for ZegoCloud
+   - Current file uses call:initiate, call:incoming, call:accepted socket events
+   - ZegoCloud handles call signaling internally (no custom socket events needed)
+
+C) contexts/GlobalCallContext.tsx:
+   - This entire file will be REWRITTEN
+   - Current file creates a separate socket for call signaling
+   - ZegoCloud has its own built-in call invitation system
+
+D) components/IncomingCallModal.tsx:
+   - Can be DELETED or kept as backup
+   - ZegoCloud provides its own incoming call UI
+
+E) components/AppointmentChat.tsx (TRIGGER POINT 2 - Video Call Icon):
+   - Remove: import of useVideoCall hook (line 6)
+   - Remove: import of IncomingCallModal (line 3)
+   - Remove: All useVideoCall hook usage (lines 85-101)
+   - Remove: The inline video:incoming-call socket listener (lines 474-527)
+   - Remove: The IncomingCallModal render (lines 927-935)
+   - KEEP: VideoCallButton component in header (lines 789-794)
+   - CHANGE: VideoCallButton onPress to navigate to ZegoCloud video-call screen
+
+F) app/(main)/(conference)/all-user-chats.tsx:
+   - Remove: The inline video:incoming-call socket listener (lines 233-257)
+   - ZegoCloud will handle incoming calls globally
+
+G) app/(main)/(conference)/video-call.tsx:
+   - This entire file will be REWRITTEN to use ZegoCloud
+
+
+================================================================================
+5. FILES TO CREATE (NEW ZEGOCLOUD IMPLEMENTATION)
+================================================================================
+
+A) NEW FILE: utils/zegoConfig.ts
+   --------------------------------
+   Purpose: Central configuration for ZegoCloud
+   Contents:
+   - Export App ID and App Sign from environment variables
+   - Helper function to generate user ID for ZegoCloud
+   - Helper function to generate user name for ZegoCloud
+   
+   What it does:
+   - Reads ZEGO_APP_ID and ZEGO_APP_SIGN from app.config.js extra
+   - Provides a consistent way to identify users in ZegoCloud
+   - Maps FitFaat user IDs to ZegoCloud user identities
+
+B) NEW FILE: hooks/useZegoCall.ts
+   --------------------------------
+   Purpose: Custom hook for initiating ZegoCloud calls
+   Contents:
+   - Function to start a 1-on-1 video call
+   - Function to generate a unique call/room ID based on appointmentId
+   - Handles call state (calling, connected, ended)
+   
+   What it does:
+   - Takes appointmentId, caller info, receiver info
+   - Creates a ZegoCloud room named after the appointment
+   - Both doctor and patient join the same room
+   - Returns functions: startCall(), endCall()
+
+C) NEW FILE: app/(main)/(conference)/video-call.tsx (OVERWRITE existing)
+   --------------------------------
+   Purpose: The actual video call screen using ZegoCloud prebuilt UI
+   
+   THIS IS THE SCREEN THAT OPENS WHEN USER CLICKS:
+     - "Start Call" button on Appointment Summary
+     - Video camera icon on Chat screen
+     - "Start Call"/"Join Call" on Appointment Details
+   
+   Contents:
+   - Uses ZegoUIKitPrebuiltCall component
+   - Configures 1-on-1 call layout
+   - Handles call end navigation (go back to previous screen)
+   - Shows caller/receiver name
+   
+   What it does:
+   - Renders ZegoCloud's prebuilt video call UI
+   - Includes: local video, remote video, mute/unmute, camera flip,
+     speaker toggle, end call button
+   - All built-in - no custom UI needed (but customizable if desired)
+   - On call end, navigates back to previous screen
+
+D) NEW FILE: contexts/ZegoCallProvider.tsx (replaces GlobalCallContext.tsx)
+   --------------------------------
+   Purpose: Global provider for ZegoCloud call invitations
+   Contents:
+   - Initializes ZegoCloud SDK on app start
+   - Handles incoming call invitations globally
+   - Shows incoming call UI when call is received
+   
+   What it does:
+   - Wraps the app to enable call receiving from any screen
+   - When doctor calls patient (or vice versa), the receiver gets
+     a ringing screen automatically (built into ZegoCloud)
+   - No custom IncomingCallModal needed
+
+
+================================================================================
+6. FILES TO MODIFY (INTEGRATE ZEGOCLOUD)
+================================================================================
+
+A) app.config.js
+   ---------------
+   Changes:
+   - Add ZEGO_APP_ID and ZEGO_APP_SIGN to extra section
+   - Add camera and microphone permission strings for Android
+   - Add expo-camera plugin if not present
+   
+   Add to extra:
+     ZEGO_APP_ID: process.env.ZEGO_APP_ID,
+     ZEGO_APP_SIGN: process.env.ZEGO_APP_SIGN,
+
+   Add to android section:
+     permissions: [
+       "android.permission.CAMERA",
+       "android.permission.RECORD_AUDIO",
+       "android.permission.ACCESS_WIFI_STATE",
+       "android.permission.ACCESS_NETWORK_STATE"
+     ]
+
+B) app/(main)/_layout.tsx
+   -------------------------
+   Changes:
+   - Replace GlobalCallProvider import with ZegoCallProvider
+   - Wrap the app with ZegoCallProvider instead of GlobalCallProvider
+   
+   Current (line 6):  import { GlobalCallProvider } from "@/contexts/GlobalCallContext";
+   Change to:         import { ZegoCallProvider } from "@/contexts/ZegoCallProvider";
+   
+   Current (line 112): <GlobalCallProvider>
+   Change to:          <ZegoCallProvider>
+   
+   Current (line 173): </GlobalCallProvider>
+   Change to:          </ZegoCallProvider>
+
+C) app/(main)/(conference)/video-call.tsx  [COMPLETE REWRITE]
+   -----------------------------------------
+   THIS IS THE ZEGOCLOUD VIDEO CALL SCREEN
+   
+   Triggered by:
+     1. "Start Call" button on appointment-summary.tsx
+     2. Video camera icon on AppointmentChat.tsx
+     3. "Start Call"/"Join Call" on appointment-details.tsx
+   
+   Changes:
+   - Remove ALL Twilio imports and logic
+   - Use ZegoUIKitPrebuiltCall component
+   - Receive params: callId (room name), appointmentId, userName
+   - Configure for 1-on-1 call
+   
+   The new screen will be roughly:
+   - Import ZegoUIKitPrebuiltCall from @zegocloud/zego-uikit-prebuilt-call-rn
+   - Read params (callId, appointmentId, userName)
+   - Generate userID from stored user data
+   - Render <ZegoUIKitPrebuiltCall> with:
+     * appID = ZEGO_APP_ID
+     * appSign = ZEGO_APP_SIGN
+     * userID = current user's ID
+     * userName = current user's name
+     * callID = appointmentId (both users join same room)
+     * config = ZegoUIKitPrebuiltCall.oneOnOneVideoCall()
+   - On call end (onHangUp callback), navigate back
+
+D) components/AppointmentChat.tsx  [TRIGGER POINT 2 - VIDEO CALL ICON]
+   ---------------------------------
+   This is the chat screen. The VIDEO CALL ICON (camera icon) is in
+   the header bar, next to the doctor/patient name.
+
+   Changes:
+   - Remove all Twilio/socket-based video call code
+   - KEEP the VideoCallButton in the header (lines 789-794)
+   - CHANGE the onPress of VideoCallButton to navigate to ZegoCloud screen
+   - Remove useVideoCall hook import and usage
+   - Remove IncomingCallModal import and render
+   - Remove video:incoming-call socket listener
+   
+   BEFORE (current - broken):
+     <VideoCallButton
+       onPress={initiateCall}           <-- calls useVideoCall hook (broken)
+       disabled={!isVideoCallAvailable || chatClosed}
+       loading={isInitiatingCall}
+       size={24}
+     />
+
+   AFTER (new - ZegoCloud):
+     <VideoCallButton
+       onPress={() => {
+         router.push({
+           pathname: '/(main)/(conference)/video-call',
+           params: {
+             callId: appointmentId,
+             appointmentId: appointmentId,
+             userName: otherUserName || 'User',
+           }
+         });
+       }}
+       disabled={!canSend || chatClosed}
+       loading={false}
+       size={24}
+     />
+
+E) app/(main)/(conference)/appointment-summary.tsx  [TRIGGER POINT 1 - START CALL]
+   --------------------------------------------------
+   This is the Appointment Summary screen. The "Start Call" button is
+   at the bottom, below the appointment details card.
+
+   Changes:
+   - Update the "Start Call" button onPress (line 235-261)
+   - Remove the random callId generation (line 240)
+   - Use appointmentId from the booking response as the room name
+   
+   BEFORE (current):
+     onPress={() => {
+       if (isCallReady) {
+         const callId = `appointment_${doctorId}_${Date.now()}`;  <-- random ID!
+         router.push({
+           pathname: "/(main)/(conference)/video-call",
+           params: {
+             callId: callId,
+             userName: "Patient",
+             doctorName: doctorName || "Doctor"
+           }
+         });
+       }
+     }}
+
+   AFTER (new - ZegoCloud):
+     onPress={() => {
+       if (isCallReady) {
+         router.push({
+           pathname: "/(main)/(conference)/video-call",
+           params: {
+             callId: appointmentId,        <-- use actual appointmentId
+             appointmentId: appointmentId,
+             userName: doctorName || "Doctor",
+           }
+         });
+       }
+     }}
+   
+   NOTE: The appointmentId must come from the booking API response.
+   Currently this screen generates a random ID which means doctor
+   and patient would NEVER be in the same room. This MUST be the
+   real appointment _id from the backend database.
+
+F) app/(main)/(conference)/appointment-details.tsx  [TRIGGER POINT 3 - START/JOIN CALL]
+   --------------------------------------------------
+   This screen has a "Start Call" button that is currently a STUB.
+
+   Changes:
+   - Replace the stub handleStartCall function (line 39-44)
+   - Make it navigate to the ZegoCloud video-call screen
+   
+   BEFORE (current - STUB, does nothing useful):
+     const handleStartCall = () => {
+       Alert.alert(
+         "Start Call",
+         "This would initiate a video call with the doctor. 
+          (Video call functionality not implemented)",
+         [{ text: "OK" }]
+       );
+     };
+
+   AFTER (new - ZegoCloud):
+     const handleStartCall = () => {
+       router.push({
+         pathname: '/(main)/(conference)/video-call',
+         params: {
+           callId: appointmentId as string,
+           appointmentId: appointmentId as string,
+           userName: appointment?.doctorName || 'Doctor',
+         }
+       });
+     };
+
+G) app/(main)/(conference)/all-user-chats.tsx
+   ---------------------------------------------
+   Changes:
+   - Remove the video:incoming-call socket listener (lines 233-257)
+   - ZegoCloud handles incoming calls globally via ZegoCallProvider
+
+H) components/VideoCallButton.tsx
+   ---------------------------------
+   Changes: NONE (keep as-is)
+   - This component just renders a button and calls onPress
+   - The parent component (AppointmentChat) will provide the new onPress
+
+I) .env file (create or update)
+   ------------------------------
+   Add:
+     ZEGO_APP_ID=your_app_id_here
+     ZEGO_APP_SIGN=your_app_sign_here
+
+
+================================================================================
+7. BACKEND CHANGES REQUIRED
+================================================================================
+
+GOOD NEWS: Minimal backend changes needed!
+
+ZegoCloud handles video signaling internally (unlike Twilio which needed 
+a token endpoint). Here's what changes on the backend:
+
+A) REMOVE (optional, can keep for reference):
+   - The /api/video/token endpoint (Twilio token generation)
+   - Any Twilio-related npm packages on the backend (twilio sdk)
+   - Any call:initiate, call:incoming, call:accepted socket handlers
+   - Any video:incoming-call, video:accept-call socket handlers
+
+B) KEEP:
+   - All chat socket functionality (join-appointment, send-message, etc.)
+   - All appointment API endpoints
+   - All authentication endpoints
+
+C) NO NEW ENDPOINTS NEEDED:
+   - ZegoCloud generates tokens client-side using App Sign
+   - No server-side token generation required for basic usage
+   - (For production with enhanced security, you CAN add server-side
+     token generation, but it's optional)
+
+SUMMARY: The backend barely changes. Just remove Twilio-specific code.
+
+
+================================================================================
+8. ENVIRONMENT VARIABLES
+================================================================================
+
+Add these to your .env file (root of project):
+
+   ZEGO_APP_ID=123456789
+   ZEGO_APP_SIGN=abcdef1234567890abcdef1234567890abcdef1234567890abcdef1234567890
+
+Replace with your actual values from ZegoCloud Console.
+
+These get loaded via app.config.js -> extra section -> accessed via
+Constants.expoConfig.extra.ZEGO_APP_ID in the app.
+
+
+================================================================================
+9. STEP-BY-STEP IMPLEMENTATION ORDER
+================================================================================
+
+Follow this exact order to minimize breakage:
+
+STEP 1: ZegoCloud Account Setup
+   - Create account on zegocloud.com
+   - Create project, get App ID and App Sign
+   - Add to .env file
+   - Update app.config.js to include ZEGO_APP_ID and ZEGO_APP_SIGN
+
+STEP 2: Install Packages
+   - npm uninstall react-native-twilio-video-webrtc
+   - npm install @zegocloud/zego-uikit-prebuilt-call-rn
+   - npm install @zegocloud/zego-uikit-rn
+   - npm install zego-express-engine-reactnative
+
+STEP 3: Create ZegoCloud Config
+   - Create utils/zegoConfig.ts
+   - Export App ID, App Sign, and helper functions
+
+STEP 4: Rewrite video-call.tsx (THE ZEGOCLOUD SCREEN)
+   - Remove all Twilio code
+   - Implement ZegoUIKitPrebuiltCall
+   - This is the screen opened by BOTH trigger points:
+     * "Start Call" button --> navigates here
+     * Video camera icon  --> navigates here
+   - Test that the screen renders without crashing
+
+STEP 5: Rewrite GlobalCallContext -> ZegoCallProvider
+   - Create contexts/ZegoCallProvider.tsx
+   - Update app/(main)/_layout.tsx to use new provider
+
+STEP 6: Wire up "Video Call Icon" in Chat (TRIGGER POINT 2)
+   - Edit components/AppointmentChat.tsx
+   - Remove useVideoCall hook
+   - Remove IncomingCallModal
+   - Remove video:incoming-call listener
+   - Change VideoCallButton onPress to:
+     router.push('/(main)/(conference)/video-call', { callId: appointmentId })
+
+STEP 7: Wire up "Start Call" button (TRIGGER POINT 1)
+   - Edit app/(main)/(conference)/appointment-summary.tsx
+   - Change Start Call button onPress to navigate with real appointmentId
+
+STEP 8: Wire up "Start Call"/"Join Call" in Appointment Details
+   - Edit app/(main)/(conference)/appointment-details.tsx
+   - Replace stub handleStartCall with real navigation to video-call screen
+
+STEP 9: Clean Up all-user-chats.tsx
+   - Remove video:incoming-call listener
+
+STEP 10: Remove Unused Files
+   - Delete hooks/useVideoCall.ts (or keep as backup)
+   - Delete components/IncomingCallModal.tsx (or keep as backup)
+   - Delete contexts/GlobalCallContext.tsx (or keep as backup)
+
+STEP 11: Build & Test
+   - npx expo prebuild --clean
+   - npx expo run:android
+   - Test on two devices
+
+
+================================================================================
+10. HOW VIDEO CALL FLOW WILL WORK (AFTER IMPLEMENTATION)
+================================================================================
+
+FLOW A: Video Call from Chat Screen (VIDEO CALL ICON)
+-------------------------------------------------------
+1. Doctor and Patient are in the chat screen (AppointmentChat)
+2. Either one clicks the VIDEO CAMERA ICON in the header
+   (the round teal button next to the doctor/patient name)
+3. App navigates to video-call.tsx with appointmentId as room ID
+4. ZegoCloud SDK connects to the room
+5. The OTHER person can join by clicking the same icon on THEIR chat
+6. Both see each other's video, can mute/unmute, flip camera
+7. Either person clicks "End Call" (red button)
+8. Both are navigated back to the chat screen
+
+FLOW B: Video Call from Appointment Summary ("START CALL" BUTTON)
+-------------------------------------------------------------------
+1. Patient is on the Appointment Summary screen
+2. Patient clicks "Start Call" button at the bottom
+3. App navigates to video-call.tsx with appointmentId as room ID
+4. ZegoCloud SDK connects to the room
+5. Doctor joins from their chat screen (clicking the video icon)
+6. Both see each other's video
+7. On call end, patient goes back to appointment summary
+
+FLOW C: Video Call from Appointment Details
+---------------------------------------------
+1. User is on the Appointment Details screen
+2. Clicks "Start Call" or "Join Call" button
+3. App navigates to video-call.tsx with appointmentId as room ID
+4. Same as Flow A from step 4 onwards
+
+KEY CONCEPT - WHY IT WORKS:
+   ┌──────────────────────────────────────────────────────────┐
+   │                                                          │
+   │  ALL THREE TRIGGER POINTS use the SAME appointmentId     │
+   │  as the ZegoCloud room ID.                               │
+   │                                                          │
+   │  Doctor phone:  appointmentId = "abc123"                 │
+   │  Patient phone: appointmentId = "abc123"                 │
+   │                                                          │
+   │  Both join ZegoCloud room "abc123"                       │
+   │  --> They see each other = call connected!               │
+   │                                                          │
+   │  It doesn't matter WHO clicks first or WHICH button      │
+   │  they use. As long as both use the same appointmentId,   │
+   │  they end up in the same video room.                     │
+   │                                                          │
+   └──────────────────────────────────────────────────────────┘
+
+
+================================================================================
+11. TESTING CHECKLIST
+================================================================================
+
+Test on TWO physical Android devices (or 1 physical + 1 emulator):
+
+TRIGGER POINT 1 - "Start Call" Button Tests:
+[ ] 1.  Navigate to Appointment Summary screen
+[ ] 2.  "Start Call" button is visible at bottom
+[ ] 3.  Click "Start Call" -> navigates to video-call screen
+[ ] 4.  Video-call screen shows local camera preview
+[ ] 5.  On second device (doctor), open same appointment chat
+[ ] 6.  Doctor clicks video icon in chat header
+[ ] 7.  Both devices show each other's video (call connected!)
+
+TRIGGER POINT 2 - Video Call Icon Tests:
+[ ] 8.  Navigate to chat screen (AppointmentChat)
+[ ] 9.  Video camera icon is visible in header (top right)
+[ ] 10. Click video icon -> navigates to video-call screen
+[ ] 11. Video-call screen shows local camera preview
+[ ] 12. On second device, open same appointment chat
+[ ] 13. Click video icon on second device
+[ ] 14. Both devices show each other's video (call connected!)
+
+Call Controls Tests:
+[ ] 15. Mute button works (other person can't hear)
+[ ] 16. Camera flip works (front/back camera switch)
+[ ] 17. End call button works (navigates back to previous screen)
+[ ] 18. Other device also sees call ended
+
+General Tests:
+[ ] 19. Chat still works normally after video call ends
+[ ] 20. No app crash at any point
+[ ] 21. Multiple calls can be made (not just first call)
+[ ] 22. Appointment Details "Start Call" button works
+
+
+================================================================================
+12. COMMON ISSUES & TROUBLESHOOTING
+================================================================================
+
+Issue: "Module not found: @zegocloud/zego-uikit-prebuilt-call-rn"
+Fix:   Run "npx expo prebuild --clean" then rebuild
+
+Issue: Camera/microphone permission denied
+Fix:   Add permissions in app.config.js android section
+       Also ensure expo-camera plugin is in plugins array
+
+Issue: Black screen on video call
+Fix:   Check that ZEGO_APP_ID and ZEGO_APP_SIGN are correct
+       Check console logs for ZegoCloud connection errors
+
+Issue: "Cannot connect to room"
+Fix:   Ensure both devices use the SAME callID/roomName
+       The room name should be the appointmentId
+
+Issue: App crashes on video-call screen
+Fix:   Must use dev build (npx expo run:android), NOT Expo Go
+       ZegoCloud has native modules that Expo Go cannot run
+
+Issue: Both users click "Start Call" but can't see each other
+Fix:   Both devices MUST use the same appointmentId as callID
+       Check that appointment-summary.tsx uses the REAL appointmentId
+       from the backend (not a random generated ID)
+
+Issue: Call works once but not again
+Fix:   Ensure ZegoCloud SDK is properly cleaned up on call end
+       Use the onHangUp callback to disconnect and navigate
+
+Issue: Build fails with native module errors
+Fix:   npx expo prebuild --clean
+       cd android && ./gradlew clean
+       npx expo run:android
+
+Issue: Both users in room but can't see each other
+Fix:   Ensure both are using the SAME App ID
+       Ensure room name (callID) is identical on both devices
+       Check network connectivity
+
+Issue: "Start Call" button stays as "Not Ready" forever
+Fix:   This is a countdown timer issue, not ZegoCloud related.
+       Check the appointmentDateTime and countdown logic in
+       appointment-summary.tsx
+
+
+================================================================================
+                          END OF IMPLEMENTATION PLAN
+================================================================================
+
+ESTIMATED TIME TO IMPLEMENT: 3-5 hours
+DIFFICULTY LEVEL: Medium
+RISK LEVEL: Low (ZegoCloud prebuilt UI handles most complexity)
+
+IMPORTANT NOTES:
+- Keep backup of current Twilio files before deleting
+- Test on real devices, not just emulator (camera needed)
+- Must build with "npx expo run:android" not "expo start"
+- Free tier gives 10,000 minutes/month - more than enough
+
+TRIGGER POINTS SUMMARY:
+  1. "Start Call" button (appointment-summary.tsx)  --> ZegoCloud video-call.tsx
+  2. Video camera icon (AppointmentChat.tsx header) --> ZegoCloud video-call.tsx
+  3. "Start Call"/"Join Call" (appointment-details.tsx) --> ZegoCloud video-call.tsx
+  All use appointmentId as room ID. Both parties join same room.
+================================================================================
